@@ -1,0 +1,17 @@
+{
+  "name": "body-asymmetry-guide",
+  "private": true,
+  "type": "module",
+  "description": "网站构建配置：把仓库里的 Markdown 生成为 https://ccyet.github.io/body-asymmetry-guide/",
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "gray-matter": "4.0.3",
+    "lxgw-wenkai-webfont": "1.7.0",
+    "medium-zoom": "1.1.2",
+    "vitepress": "1.6.4"
+  }
+}

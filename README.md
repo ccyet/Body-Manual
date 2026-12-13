@@ -4,6 +4,8 @@
 
 作者是小红书「身体不对称君」，平时用 3D 解剖动画讲身体机制。这个库是同一批内容的文字版，给习惯看字、想自己查的人用。
 
+在手机上读，建议打开网站版：<https://ccyet.github.io/body-asymmetry-guide/>（有目录和站内搜索）。
+
 > 目前是初稿。80 个条目的出处都已对过检索材料，逐条人工通读还在进行，说法会继续修订。内容是科普信息，不能替代医生的面诊和诊断。
 
 ## 从哪里看起
@@ -75,3 +77,5 @@
 ## 许可
 
 文字内容采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)：可以转载和改编，需要署名「身体不对称君」、不用于商业目的、改编后用同样的许可发布。
+
+网站的标题字体是[霞鹜文楷](https://github.com/lxgw/LxgwWenKai)，按 SIL Open Font License 1.1 使用；网站构建配置（`.vitepress/` 等）照文字的许可一起发布。
