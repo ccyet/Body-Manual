@@ -36,7 +36,7 @@ import {
   type Ref,
 } from 'vue'
 import { resolveResultSection, type SectionTuple } from './search-section.mjs'
-import { isSearchWarm } from './interactions'
+import { searchCache } from './interactions'
 
 const emit = defineEmits<{
   (e: 'close'): void
@@ -132,12 +132,19 @@ const activeTokenize = computed<(text: string, fieldName?: string) => string[]>(
     : (t: string) => t.toLowerCase().split(/\s+/).filter(Boolean)
 })
 
-// 索引已经预取到手时立刻用；还没取到时，等弹窗的进场动画走完再去取和解析，免得开场卡一帧
-const afterOpen = isSearchWarm() || !inBrowser ? Promise.resolve() : new Promise<void>((r) => window.setTimeout(r, 240))
+// 第一次打开：等弹窗的进场动画走完再取和解析索引（解析要占主线程近 200 毫秒，放在动画中间会卡一帧）。
+// 解析好的索引留在 searchCache 里，之后每次打开都是现成的
+const afterOpen = !inBrowser || reducedMotion ? Promise.resolve() : new Promise<void>((r) => window.setTimeout(r, 240))
 
 const searchIndex = computedAsync(async () => {
+  if (searchCache.index) return searchCache.index as MiniSearch<Result>
   await afterOpen
   const data = (await searchIndexData.value[localeIndex.value]?.())?.default
+  const built = buildIndex(data)
+  searchCache.index = built
+  return built
+})
+function buildIndex(data: any) {
   return markRaw(
     MiniSearch.loadJSON<Result>(
       data,
@@ -156,7 +163,7 @@ const searchIndex = computedAsync(async () => {
       },
     ),
   )
-})
+}
 
 const disableQueryPersistence = computed(() => {
   return (

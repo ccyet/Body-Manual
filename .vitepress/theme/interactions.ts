@@ -169,6 +169,7 @@ export function warmSearch() {
   // @ts-ignore 由 VitePress 提供的虚拟模块
   import('@localSearchIndex').then((m) => Promise.all(Object.values(m.default as Record<string, () => Promise<unknown>>).map((f) => f()))).then(() => { ready = true }).catch(() => { warmed = false })
 }
-// 索引是否已经取到手：取到了，打开搜索时立刻就能用；没取到，就等弹窗进场走完再取，免得开场卡一帧
 let ready = false
 export const isSearchWarm = () => ready
+// 解析好的索引留在这里：解析一次要占主线程近 200 毫秒，只在第一次打开搜索时付这一次
+export const searchCache: { index?: unknown } = {}
