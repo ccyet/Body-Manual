@@ -1,11 +1,37 @@
 import { defineConfig } from 'vitepress'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import matter from 'gray-matter'
+import { TRAILING_SECTION_PHRASE_RE_SOURCE, TRAIN_INTENT_RE_SOURCE } from './theme/search-section.mjs'
 
 const ROOT = path.resolve(__dirname, '..')
 const REPO = 'https://github.com/ccyet/body-asymmetry-guide'
 const BASE = '/body-asymmetry-guide/'
+
+// 构建前校验已安装 VitePress 版本与上游搜索框原组件 SHA-256，版本升级或上游变动时立即拦截并提示人工复核
+{
+  const EXPECTED_VP_VERSION = '1.6.4'
+  const EXPECTED_SEARCH_BOX_SHA256 = 'c283e098ce625c7e3543cabad9ea97c5f1659b2817f07d90ad87940dddbbf522'
+  const vpPkgPath = path.join(ROOT, 'node_modules/vitepress/package.json')
+  const upstreamBoxPath = path.join(ROOT, 'node_modules/vitepress/dist/client/theme-default/components/VPLocalSearchBox.vue')
+  const localBoxPath = path.join(__dirname, 'theme/LocalSearchBox.vue')
+  const mitLicensePath = path.join(ROOT, 'public/VitePress-MIT-LICENSE.txt')
+  if (!fs.existsSync(vpPkgPath) || !fs.existsSync(upstreamBoxPath)) {
+    throw new Error(`搜索框基线校验失败：未找到上游文件 ${upstreamBoxPath}（本地改写组件位于 ${localBoxPath}）`)
+  }
+  const vpVersion = String(JSON.parse(fs.readFileSync(vpPkgPath, 'utf-8')).version ?? '')
+  const actualSha = crypto.createHash('sha256').update(fs.readFileSync(upstreamBoxPath)).digest('hex')
+  if (vpVersion !== EXPECTED_VP_VERSION || actualSha !== EXPECTED_SEARCH_BOX_SHA256) {
+    throw new Error(
+      `搜索框上游基线变化（期望 VitePress ${EXPECTED_VP_VERSION} / SHA-256 ${EXPECTED_SEARCH_BOX_SHA256}，实际 ${vpVersion} / ${actualSha}）。` +
+      `请人工比对上游 ${upstreamBoxPath} 与本地 ${localBoxPath} 的差异后再更新基准散列。`,
+    )
+  }
+  if (!fs.existsSync(mitLicensePath)) {
+    throw new Error(`缺少随站点分发的 VitePress MIT 许可文件：${mitLicensePath}`)
+  }
+}
 
 // ───────────── 条目表：侧栏、信息条、短链、校验共用 ─────────────
 
@@ -43,6 +69,11 @@ const all = [...problems, ...muscles, ...books]
 const PROBLEM_GROUPS = ['体态', '功能', '康复']
 const REGIONS = ['头颈', '肩和肩胛骨', '手臂', '躯干', '髋和臀', '大腿', '小腿和脚']
 
+type SynonymEntry = { zh: string[]; en: string[]; ja: string[] }
+const SYNONYMS: Record<string, SynonymEntry> = JSON.parse(
+  fs.readFileSync(path.join(__dirname, 'search-synonyms.json'), 'utf-8'),
+)
+
 // 构建期校验：编号重复、未知分组、悬空关联、索引页漏收，都直接报出文件名
 {
   const errs: string[] = []
@@ -67,12 +98,39 @@ const REGIONS = ['头颈', '肩和肩胛骨', '手臂', '躯干', '髋和臀', '
   const idxM = fs.readFileSync(path.join(ROOT, '索引_按部位.md'), 'utf-8')
   for (const p of problems) if (!idxP.includes(`](${p.file})`)) errs.push(`按问题索引漏收：${p.file}`)
   for (const m of muscles) if (!idxM.includes(`](${m.file})`)) errs.push(`按部位索引漏收：${m.file}`)
+  for (const e of all) {
+    const rec = SYNONYMS[e.id]
+    if (!rec || typeof rec !== 'object') {
+      errs.push(`search-synonyms.json 漏收：${e.id}（${e.file}）`)
+      continue
+    }
+    for (const lang of ['zh', 'en', 'ja'] as const) {
+      const arr = rec[lang]
+      if (!Array.isArray(arr) || !arr.every((s) => typeof s === 'string' && s.trim().length > 0)) {
+        errs.push(`search-synonyms.json 的 ${e.id}.${lang} 必须是字符串数组（允许空数组）：${e.file}`)
+      }
+    }
+    const mergedCount = (e.formal ? 1 : 0) + (rec.zh?.length ?? 0) + (rec.en?.length ?? 0) + (rec.ja?.length ?? 0)
+    if (mergedCount === 0) errs.push(`search-synonyms.json 的 ${e.id} 规范名与三语同义词全部为空：${e.file}`)
+  }
+  for (const k of Object.keys(SYNONYMS)) if (!seen.has(k)) errs.push(`search-synonyms.json 存在未知编号：${k}`)
   if (errs.length) throw new Error('条目校验没通过：\n' + errs.join('\n'))
 }
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 const muscleText = (m: Entry) => (m.formal && m.formal !== m.title ? `${m.formal} · ${m.title}` : m.title)
+
+// 搜索结果展示标题：用中点连接通俗标题与中文规范名，去掉括号里的纯英文注记和重复前缀，避免双层括号
+function formatSearchTitle(title: string, formal: string): string {
+  if (!formal || !title || formal === title) return title
+  let cf = formal.replace(/（[A-Za-z0-9\s,\-/']+）/g, '').trim()
+  const lead = title.split('、')[0]
+  if (cf.startsWith(lead + ' / ')) cf = cf.slice(lead.length + 3).trim()
+  else if (cf.startsWith(lead + '、')) cf = cf.slice(lead.length + 1).trim()
+  if (!cf || cf === title || title.startsWith(cf + '、')) return title
+  return `${title} · ${cf}`
+}
 
 const sidebar = [
   { text: '从这里开始', items: [
@@ -97,6 +155,236 @@ const sidebar = [
 const idmap: Record<string, { title: string; formal: string; link: string }> = {}
 for (const e of all) idmap[e.id] = { title: e.title, formal: e.formal, link: e.link }
 
+const entryByAbsFile = new Map<string, Entry>()
+const corpusTermDf = new Map<string, number>()
+for (const e of all) {
+  const abs = path.resolve(ROOT, e.file)
+  entryByAbsFile.set(abs, e)
+  const rawBody = matter(fs.readFileSync(abs, 'utf-8')).content.split(/^## 出处/m)[0].toLowerCase().replace(/疼/g, '痛')
+  const seenInDoc = new Set<string>()
+  for (const r of rawBody.match(/[\u3400-\u9fff]+|[a-z0-9.\-]+/g) ?? []) {
+    if (/^[a-z]/.test(r)) seenInDoc.add(r)
+    else for (let j = 0; j < r.length - 1; j++) seenInDoc.add(r.slice(j, j + 2))
+  }
+  for (const tok of seenInDoc) corpusTermDf.set(tok, (corpusTermDf.get(tok) ?? 0) + 1)
+}
+const EXCLUDED_SEARCH_FILES = new Set(['index.md', 'README.md', '阅读说明.md', '索引_按问题.md', '索引_按部位.md'])
+const SEARCH_FIELD_SEP = '\n\u0000\n'
+
+// 将共用栏目词表内联进纯函数体，兼容 VitePress 序列化到前端时的 new Function 反序列化，避免外部闭包引用报错
+function buildSelfContainedTokenize(trailingSectionReSrc: string, trainIntentReSrc: string) {
+  const fnTemplate = (text: string, fieldName?: string) => {
+    const str = String(text ?? '')
+    if (!str) return []
+    const stopZh = new Set([
+      '怎么', '么办', '么练', '需要', '是不', '不是', '之后', '总是', '为什', '什么',
+      '起来', '可以', '算不', '不算', '特别', '明明', '正常', '常吗', '咋办',
+      '时候', '一下', '反倒', '几个', '还是', '老是', '觉得', '感觉', '回事', '叫什',
+    ])
+    const lowSpecBg = new Set([
+      '一边', '边高', '边低', '边长', '边短', '两块', '四块', '这一', '一段', '一片',
+      '一层', '两条', '一大', '大片', '那根', '那块', '那层', '最大', '有点', '到底',
+      '肌肉', '小肌', '的肌',
+    ])
+    const stopEn = new Set([
+      'the', 'of', 'in', 'and', 'to', 'for', 'with', 'on', 'at', 'by', 'from',
+      'is', 'are', 'my', 'how', 'why', 'what', 'when', 'do', 'does', 'can',
+    ])
+    const isHighField = fieldName === 'exact' || fieldName === 'title' || fieldName === 'alias'
+    const norm = str
+      .toLowerCase()
+      .replace(/疼/g, '痛')
+      .replace(/靱/g, '靭')
+      .replace(/頸/g, '頚')
+      .replace(/踇/g, '拇')
+      .replace(/𧿹/gu, '拇')
+      .replace(/膕/g, '腘')
+
+    if (fieldName === 'exact') {
+      const out: string[] = []
+      for (const rawItem of norm.split('|')) {
+        const item = rawItem.trim()
+        if (!item) continue
+        if (/^[a-z0-9.\-\s']+$/i.test(item)) {
+          const clean = item.replace(/\s+/g, ' ').trim()
+          if (clean) out.push(`^${clean}$`)
+        } else {
+          const cjk = item.replace(/[^\u3400-\u9fff\u3040-\u30ffa-z0-9]/g, '')
+          if (cjk.length >= 2 && cjk.length <= 10 && !lowSpecBg.has(cjk)) {
+            out.push(`^${cjk}$`)
+          }
+        }
+      }
+      return out
+    }
+
+    const out: string[] = []
+    if (fieldName === undefined) {
+      const pushExactCandidate = (cand: string) => {
+        const t = cand.trim()
+        if (!t) return
+        if (/^[a-z0-9.\-\s']+$/i.test(t)) {
+          const clean = t.replace(/\s+/g, ' ')
+          if (clean.length >= 2 && clean.length <= 40) out.push(`^${clean}$`)
+        } else {
+          const onlyCjk = t.replace(/[^\u3400-\u9fff\u3040-\u30ffa-z0-9]/g, '')
+          if (onlyCjk.length >= 2 && onlyCjk.length <= 10 && t.length <= 12) {
+            out.push(`^${onlyCjk}$`)
+          }
+        }
+      }
+      pushExactCandidate(norm)
+      // 与 search-section.mjs 共用同一份栏目意图词表剥离尾部栏目词（保留「症候群/综合征/炎/病」等疾病词尾）
+      const trailingSectionRe = new RegExp('__TRAILING_SECTION_RE__', 'g')
+      const strippedTopic = norm.replace(trailingSectionRe, '').trim()
+      if (strippedTopic && strippedTopic !== norm.trim()) {
+        pushExactCandidate(strippedTopic)
+      }
+      const trainIntentRe = new RegExp('__TRAIN_INTENT_RE__')
+      if (trainIntentRe.test(norm)) {
+        out.push('练法')
+      }
+    }
+
+    if (!isHighField) {
+      if (/(?:一边|一侧|左右|两边)[\u3400-\u9fff]{0,4}[高低]|[高低][\u3400-\u9fff]{0,2}(?:一边|一侧)|一[\u3400-\u9fff]?高一[\u3400-\u9fff]?低/.test(norm)) {
+        out.push('高低', '不对称')
+        if (norm.includes('肩')) out.push('肩部')
+        if (norm.includes('胯')) out.push('高低胯')
+      }
+      if (/(?:一边|一侧|左右|两边)[\u3400-\u9fff]{0,4}[长短]|[长短][\u3400-\u9fff]{0,2}(?:一边|一侧)|一[\u3400-\u9fff]?长一[\u3400-\u9fff]?短/.test(norm)) {
+        out.push('长短', '不等')
+        if (norm.includes('腿')) out.push('短腿')
+      }
+    }
+
+    for (const run of norm.match(/[\u3400-\u9fff\u3040-\u30ff]+|[a-z0-9.\-]+/g) ?? []) {
+      if (/^[a-z0-9.\-]+$/.test(run)) {
+        const w = run.replace(/^\.+|\.+$/g, '')
+        if (w && !stopEn.has(w)) out.push(w)
+        continue
+      }
+      if (run.includes('蹲') && run.length > 1) out.push('蹲')
+      if (run.length === 1) {
+        if (!stopZh.has(run)) out.push(run)
+        continue
+      }
+      if (run.length === 2) {
+        if (!stopZh.has(run) && !(isHighField && lowSpecBg.has(run))) out.push(run)
+        continue
+      }
+      for (let i = 0; i < run.length - 1; i++) {
+        const bg = run.slice(i, i + 2)
+        if (!stopZh.has(bg) && !(isHighField && lowSpecBg.has(bg))) out.push(bg)
+      }
+    }
+    return out
+  }
+
+  const compiledSrc = fnTemplate
+    .toString()
+    .replace(/['"]__TRAILING_SECTION_RE__['"]/, JSON.stringify(trailingSectionReSrc))
+    .replace(/['"]__TRAIN_INTENT_RE__['"]/, JSON.stringify(trainIntentReSrc))
+  if (compiledSrc.includes('__TRAILING_SECTION_RE__') || compiledSrc.includes('__TRAIN_INTENT_RE__')) {
+    throw new Error('搜索分词函数内联共用栏目词表失败')
+  }
+  return new Function(`return (${compiledSrc})`)() as (text: string, fieldName?: string) => string[]
+}
+
+const searchTokenize = buildSelfContainedTokenize(TRAILING_SECTION_PHRASE_RE_SOURCE, TRAIN_INTENT_RE_SOURCE)
+
+function stripHtmlToPlain(rawHtml: string): string {
+  return rawHtml
+    .replace(/<a [^>]*class="header-anchor"[^>]*>[\s\S]*?<\/a>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+// 提取篇内全部二三级标题、真实锚点与该小节高区分度特征词（按全库稀有度优先，剔除通用套话，兼顾全段覆盖与低体积）
+function extractEntrySubsections(bodyHtml: string): Array<[string, string[], string]> {
+  const hRe = /<h([2-3])[^>]*\sid="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/gi
+  const matches = [...bodyHtml.matchAll(hRe)]
+  const secDf = new Map<string, number>()
+  const rawSecs: Array<{ anchor: string; titles: string[]; quotes: string[]; runs: string[] }> = []
+  let curH2 = ''
+
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i]
+    const lvl = Number(m[1])
+    const anchor = m[2]
+    const hText = stripHtmlToPlain(m[3])
+    if (!anchor || !hText) continue
+    const start = (m.index ?? 0) + m[0].length
+    const end = i + 1 < matches.length ? (matches[i + 1].index ?? bodyHtml.length) : bodyHtml.length
+    const segPlain = stripHtmlToPlain(bodyHtml.slice(start, end)).replace(/\[\d+(?:[\s,，、\-–—]+\d+)*\]/g, ' ')
+    const titles = lvl === 2 ? ((curH2 = hText), [hText]) : curH2 ? [curH2, hText] : [hText]
+    const quotes = [...segPlain.matchAll(/「([^」]{2,18})」/g)].map((q) => q[1])
+    const runs = segPlain.match(/[\u3400-\u9fff]{2,12}|[A-Za-z][A-Za-z0-9\-]{2,}/g) ?? []
+    const seenInSec = new Set<string>()
+    for (const r of runs) {
+      const rn = r.toLowerCase().replace(/疼/g, '痛')
+      if (/^[a-z]/.test(rn)) {
+        seenInSec.add(rn)
+      } else {
+        for (let j = 0; j < rn.length - 1; j++) seenInSec.add(rn.slice(j, j + 2))
+      }
+    }
+    for (const bg of seenInSec) secDf.set(bg, (secDf.get(bg) ?? 0) + 1)
+    rawSecs.push({ anchor, titles, quotes, runs })
+  }
+
+  const PARTICLE_RE = /[的了在是有不和与或把被让给到着过会能可要就都也还又但而这那个为于之及并则若因所从往向对按用靠比跟同]/
+
+  return rawSecs.map(({ anchor, titles, quotes, runs }) => {
+    const candidates: Array<{ text: string; minDf: number; order: number }> = []
+    const used = new Set<string>()
+    let order = 0
+    for (const r of runs) {
+      const low = r.toLowerCase().replace(/疼/g, '痛')
+      if (/^[a-z]/.test(low)) {
+        if ((secDf.get(low) ?? 0) === 1 && !used.has(low)) {
+          used.add(low)
+          candidates.push({ text: low, minDf: corpusTermDf.get(low) ?? 1, order: order++ })
+        }
+      } else {
+        for (const sub of r.split(PARTICLE_RE)) {
+          if (sub.length < 2) continue
+          const subNorm = sub.replace(/疼/g, '痛')
+          let hasUniq = false
+          let minDf = 999
+          for (let j = 0; j < subNorm.length - 1; j++) {
+            const bg = subNorm.slice(j, j + 2)
+            if ((secDf.get(bg) ?? 0) === 1 && !used.has(bg)) {
+              used.add(bg)
+              hasUniq = true
+              const df = corpusTermDf.get(bg) ?? 1
+              if (df < minDf) minDf = df
+            }
+          }
+          if (hasUniq && minDf <= 25) {
+            candidates.push({ text: sub.slice(0, 8), minDf, order: order++ })
+          }
+        }
+      }
+    }
+    candidates.sort((a, b) => a.minDf - b.minDf || a.order - b.order)
+    const picked: string[] = [...quotes.slice(0, 2)]
+    let charCount = picked.reduce((s, x) => s + x.length, 0)
+    for (const c of candidates) {
+      if (charCount + c.text.length > 70) continue
+      picked.push(c.text)
+      charCount += c.text.length
+      if (charCount >= 66) break
+    }
+    return [anchor, titles, picked.join(' ')]
+  })
+}
+
 // 首页高频问题
 const HOT = ['P08', 'P02', 'P03', 'R07', 'P05', 'P12', 'P14', 'P16']
 
@@ -114,6 +402,20 @@ export default defineConfig({
   rewrites: { 'README.md': '阅读说明.md' },
   srcExclude: ['**/node_modules/**', 'LICENSE'],
   lastUpdated: false,
+  sitemap: {
+    hostname: 'https://ccyet.github.io/body-asymmetry-guide/',
+    transformItems: (items) => items.filter((item) => !item.url.startsWith('viewer-sample/')),
+  },
+  vite: {
+    resolve: {
+      alias: [
+        {
+          find: /^.*\/VPLocalSearchBox\.vue$/,
+          replacement: path.resolve(__dirname, 'theme/LocalSearchBox.vue'),
+        },
+      ],
+    },
+  },
   head: [
     ['meta', { name: 'theme-color', content: '#121418', media: '(prefers-color-scheme: dark)' }],
     ['meta', { name: 'theme-color', content: '#f7f5f0', media: '(prefers-color-scheme: light)' }],
@@ -165,7 +467,7 @@ export default defineConfig({
         }
       })
 
-      // ③ 正文里的引用编号 [1, 2] / [3–5] 包一层，样式上弱化；链接文字里的不动
+      // ③ 正文里的引用编号 [1, 2] / [3–5] 套上弱化样式；链接文字里的不动
       const CITE = /\[(\d+(?:\s*[,，、\-–—]\s*\d+)*)\]/g
       const HAS_CITE = new RegExp(CITE.source)
       md.core.ruler.push('cite_span', (state) => {
@@ -251,33 +553,115 @@ export default defineConfig({
         },
         _render(src, env, md) {
           // 两张索引页和首页只是目录，不进搜索，免得长问句时排到条目前面
-          if (/^(索引_|index\.md|README\.md|阅读说明\.md)/.test(env.relativePath ?? '')) return ''
-          // 建索引时 env.frontmatter 还没解析，自己读 YAML
-          const fm = matter(src).data
+          const rel = (env.relativePath ?? '').replace(/\\/g, '/')
+          if (EXCLUDED_SEARCH_FILES.has(rel)) return ''
           let html = md.render(src, env)
           // 「出处」栏多是英文文献题目，不进索引；和页面上的折叠块是同一个结构，边界一致
           html = html.replace(/<details class="refs"[\s\S]*?<\/details><!--refs-end-->/g, '')
-          // 学名 / 规范说法补进一级标题的文字里（锚点链接不动），搜学名能排到条目本身
-          if (fm.formal_name && fm.title && fm.formal_name !== fm.title) {
-            html = html.replace(/(<h1[^>]*>)([\s\S]*?)(<a [^>]*class="header-anchor")/, (_m, open, text, a) =>
-              `${open}${text.trimEnd()}（${md.utils.escapeHtml(String(fm.formal_name))}） ${a}`)
-          }
           return html
         },
         miniSearch: {
-          options: {
-            // 中文没有空格：连续汉字切成两字一组（髂腰肌 → 髂腰、腰肌），单个汉字保留；其余按空格和标点切。
-            // 「疼」「痛」视为同一个字，搜腰疼也能找到腰痛。索引和查询共用这一个函数，不依赖 Intl.Segmenter
-            tokenize: (text: string) => {
-              const out: string[] = []
-              for (const run of text.replace(/疼/g, '痛').match(/[㐀-鿿]+|[A-Za-z0-9.\-]+/g) ?? []) {
-                if (!/[㐀-鿿]/.test(run) || run.length === 1) { out.push(run); continue }
-                for (let i = 0; i < run.length - 1; i++) out.push(run.slice(i, i + 2))
-              }
-              return out
-            },
+          async _splitIntoSections(file, html) {
+            const abs = path.resolve(file)
+            const rel = path.relative(ROOT, abs).replace(/\\/g, '/')
+            if (EXCLUDED_SEARCH_FILES.has(rel)) return []
+            const entry = entryByAbsFile.get(abs)
+            if (!entry) {
+              throw new Error(`搜索索引构建失败：未识别的页面文件 ${rel}`)
+            }
+            if (!html || !html.trim()) {
+              throw new Error(`搜索索引构建失败：渲染 HTML 为空 ${entry.id}（${entry.file}）`)
+            }
+            const syn = SYNONYMS[entry.id]
+            if (!syn) {
+              throw new Error(`搜索索引构建失败：同义词缺失 ${entry.id}（${entry.file}）`)
+            }
+            const isMuscle = /^\d+-\d+$/.test(entry.id)
+            const h1Anchor = html.match(/<h1[^>]*\sid="([^"]+)"/i)?.[1] ?? ''
+            const whereAnchor = isMuscle
+              ? html.match(/<h2[^>]*\sid="(在哪里)"/i)?.[1]
+              : undefined
+            const anchor = whereAnchor ?? h1Anchor
+            if (!anchor || !html.includes(`id="${anchor}"`)) {
+              throw new Error(`搜索索引构建失败：默认锚点缺失 ${entry.id}（${entry.file}）`)
+            }
+            const displayTitle = esc(formatSearchTitle(entry.title, entry.formal))
+            if (!displayTitle) {
+              throw new Error(`搜索索引构建失败：展示标题为空 ${entry.id}（${entry.file}）`)
+            }
+            const splitParts = (s: string) =>
+              s
+                .split(/[、，,/／()（）]+/)
+                .map((x) => x.trim())
+                .filter(Boolean)
+            const exactText = [
+              ...splitParts(entry.title),
+              ...splitParts(entry.formal),
+              ...syn.zh,
+              ...syn.en,
+              ...syn.ja,
+            ].join(' | ')
+            const aliasText = [entry.formal, ...syn.zh, ...syn.en, ...syn.ja]
+              .filter(Boolean)
+              .join(' ')
+            if (!aliasText.trim() || !exactText.trim()) {
+              throw new Error(`搜索索引构建失败：别名或精确名字段为空 ${entry.id}（${entry.file}）`)
+            }
+            const subsections = extractEntrySubsections(html)
+            if (subsections.length === 0) {
+              throw new Error(`搜索索引构建失败：未提取到任何二三级小节 ${entry.id}（${entry.file}）`)
+            }
+            const cleanBody = stripHtmlToPlain(html)
+            if (!cleanBody) {
+              throw new Error(`搜索索引构建失败：正文为空 ${entry.id}（${entry.file}）`)
+            }
+            const packedText = [
+              exactText,
+              aliasText,
+              JSON.stringify(subsections),
+              cleanBody,
+            ].join(SEARCH_FIELD_SEP)
+            if (packedText.split(SEARCH_FIELD_SEP).length !== 4) {
+              throw new Error(`搜索索引构建失败：字段分隔符冲突 ${entry.id}（${entry.file}）`)
+            }
+            return [
+              {
+                anchor,
+                titles: [displayTitle],
+                text: packedText,
+              },
+            ]
           },
-          searchOptions: { combineWith: 'OR', fuzzy: false, prefix: true, boost: { title: 4, text: 2, titles: 1 } },
+          options: {
+            fields: ['exact', 'title', 'titles', 'alias', 'text'],
+            storeFields: ['title', 'titles', 'sections'],
+            // 以下 extractField 与 tokenize 会被 VitePress 序列化到前端，内部不引用外部闭包变量
+            extractField: (doc: Record<string, any>, fieldName: string) => {
+              if (fieldName === 'exact' || fieldName === 'alias' || fieldName === 'sections' || fieldName === 'text') {
+                const raw = typeof doc.text === 'string' ? doc.text : ''
+                const parts = raw.split('\n\u0000\n')
+                if (parts.length !== 4) {
+                  if (fieldName === 'sections') return []
+                  return fieldName === 'text' ? raw : ''
+                }
+                if (fieldName === 'exact') return parts[0]
+                if (fieldName === 'alias') return parts[1]
+                if (fieldName === 'sections') {
+                  try {
+                    const parsed = JSON.parse(parts[2])
+                    return Array.isArray(parsed) ? parsed : []
+                  } catch {
+                    return []
+                  }
+                }
+                return parts[3]
+              }
+              return doc[fieldName]
+            },
+            // 规范名与无歧义完整别名走 exact 整词匹配；栏目词表由 search-section.mjs 统一内联注入，无外部闭包依赖
+            tokenize: searchTokenize,
+          },
+          searchOptions: { combineWith: 'OR', fuzzy: false, prefix: true, boost: { exact: 24, title: 8, alias: 6, titles: 2, text: 1 } },
         },
       },
     },
