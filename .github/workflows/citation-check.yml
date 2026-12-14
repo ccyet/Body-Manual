@@ -17,5 +17,13 @@ jobs:
           python-version: '3.12'
       - name: 在线核对 PubMed 题录并生成异常清单
         run: |
+          set +e
           python3 tools/check-citations.py --refetch --out citation-anomalies.md
-          cat citation-anomalies.md >> "$GITHUB_STEP_SUMMARY"
+          rc=$?
+          set -e
+          if [ -f citation-anomalies.md ]; then
+            cat citation-anomalies.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "核查脚本未生成报告文件（退出码 $rc）。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit $rc
