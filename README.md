@@ -78,6 +78,6 @@
 
 文字内容采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)：可以转载和改编，需要署名「身体不对称君」、不用于商业目的、改编后用同样的许可发布。
 
-网站的标题字体是[霞鹜文楷](https://github.com/lxgw/LxgwWenKai)，按 SIL Open Font License 1.1 使用；网站构建配置（`.vitepress/` 等）照文字的许可一起发布。
+网站的标题字体是[霞鹜文楷](https://github.com/lxgw/LxgwWenKai)，按 SIL Open Font License 1.1 使用。站内搜索框组件（`.vitepress/theme/LocalSearchBox.vue`）基于 [VitePress](https://github.com/vuejs/vitepress) 默认搜索框改写，保留上游 MIT 许可（全文见 `public/VitePress-MIT-LICENSE.txt`）。其余网站构建配置（`.vitepress/` 等）照文字的许可一起发布。
 
 `public/viewer-sample/` 是三维结构查看器的试验版（肩颈、髋、膝踝 6 个视图，名称还没核完，网站上没有入口）。里面的人体模型取自 [Z-Anatomy](https://www.z-anatomy.com/)（源自 BodyParts3D © DBCLS），按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans) 发布，和上面文字内容的许可分开；查看器用到 [three.js](https://threejs.org/)（MIT）和 Draco 解码器（Apache-2.0）。

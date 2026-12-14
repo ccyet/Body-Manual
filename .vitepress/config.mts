@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitepress'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import matter from 'gray-matter'
@@ -6,6 +7,30 @@ import matter from 'gray-matter'
 const ROOT = path.resolve(__dirname, '..')
 const REPO = 'https://github.com/ccyet/body-asymmetry-guide'
 const BASE = '/body-asymmetry-guide/'
+
+// 构建前校验已安装 VitePress 版本与上游搜索框原组件 SHA-256，版本升级或上游变动时立即拦截并提示人工复核
+{
+  const EXPECTED_VP_VERSION = '1.6.4'
+  const EXPECTED_SEARCH_BOX_SHA256 = 'c283e098ce625c7e3543cabad9ea97c5f1659b2817f07d90ad87940dddbbf522'
+  const vpPkgPath = path.join(ROOT, 'node_modules/vitepress/package.json')
+  const upstreamBoxPath = path.join(ROOT, 'node_modules/vitepress/dist/client/theme-default/components/VPLocalSearchBox.vue')
+  const localBoxPath = path.join(__dirname, 'theme/LocalSearchBox.vue')
+  const mitLicensePath = path.join(ROOT, 'public/VitePress-MIT-LICENSE.txt')
+  if (!fs.existsSync(vpPkgPath) || !fs.existsSync(upstreamBoxPath)) {
+    throw new Error(`搜索框基线校验失败：未找到上游文件 ${upstreamBoxPath}（本地改写组件位于 ${localBoxPath}）`)
+  }
+  const vpVersion = String(JSON.parse(fs.readFileSync(vpPkgPath, 'utf-8')).version ?? '')
+  const actualSha = crypto.createHash('sha256').update(fs.readFileSync(upstreamBoxPath)).digest('hex')
+  if (vpVersion !== EXPECTED_VP_VERSION || actualSha !== EXPECTED_SEARCH_BOX_SHA256) {
+    throw new Error(
+      `搜索框上游基线变化（期望 VitePress ${EXPECTED_VP_VERSION} / SHA-256 ${EXPECTED_SEARCH_BOX_SHA256}，实际 ${vpVersion} / ${actualSha}）。` +
+      `请人工比对上游 ${upstreamBoxPath} 与本地 ${localBoxPath} 的差异后再更新基准散列。`,
+    )
+  }
+  if (!fs.existsSync(mitLicensePath)) {
+    throw new Error(`缺少随站点分发的 VitePress MIT 许可文件：${mitLicensePath}`)
+  }
+}
 
 // ───────────── 条目表：侧栏、信息条、短链、校验共用 ─────────────
 
@@ -558,15 +583,32 @@ export default defineConfig({
 
               const out: string[] = []
               if (fieldName === undefined) {
-                const trimmed = norm.trim()
-                if (/^[a-z0-9.\-\s']+$/i.test(trimmed)) {
-                  const clean = trimmed.replace(/\s+/g, ' ')
-                  if (clean.length >= 2 && clean.length <= 40) out.push(`^${clean}$`)
-                } else {
-                  const onlyCjk = trimmed.replace(/[^\u3400-\u9fff\u3040-\u30ffa-z0-9]/g, '')
-                  if (onlyCjk.length >= 2 && onlyCjk.length <= 10 && trimmed.length <= 12) {
-                    out.push(`^${onlyCjk}$`)
+                const pushExactCandidate = (cand: string) => {
+                  const t = cand.trim()
+                  if (!t) return
+                  if (/^[a-z0-9.\-\s']+$/i.test(t)) {
+                    const clean = t.replace(/\s+/g, ' ')
+                    if (clean.length >= 2 && clean.length <= 40) out.push(`^${clean}$`)
+                  } else {
+                    const onlyCjk = t.replace(/[^\u3400-\u9fff\u3040-\u30ffa-z0-9]/g, '')
+                    if (onlyCjk.length >= 2 && onlyCjk.length <= 10 && t.length <= 12) {
+                      out.push(`^${onlyCjk}$`)
+                    }
                   }
+                }
+                pushExactCandidate(norm)
+                // 先剥离明确的栏目短语（不剥「症候群/综合征/炎/病」等疾病词尾），让「股二头肌在哪里」「棘肌在哪里」「跟腱在哪里」保留主题词完整匹配
+                const strippedTopic = norm
+                  .replace(
+                    /(?:的)?(?:该去医院的信号|什么时候该?去医院|什么情况该?去医院|去医院的?信号|就医信号|多久能看到变化|常见说法[，,\s]*哪些站得住|常见说法|常被误会的地方|身体里发生了什么|为什么会痛[：:\s]*已知的和常见误会|为什么会痛|它?算不算问题|自己怎么查|研究怎么说|我们的做法|先说结论|对应视频|怎么自查|如何自查|怎么查|如何查|自查|怎么练|如何练|练法|跟练|在哪里|在哪儿|在什么位置|管什么|有什么用|什么作用|是什么)[？?！!。，,\s]*$/g,
+                    '',
+                  )
+                  .trim()
+                if (strippedTopic && strippedTopic !== norm.trim()) {
+                  pushExactCandidate(strippedTopic)
+                }
+                if (/怎么练|如何练/.test(norm)) {
+                  out.push('练法')
                 }
               }
 

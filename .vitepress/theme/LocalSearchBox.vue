@@ -1,5 +1,9 @@
 <script lang="ts" setup>
-// 基于 VitePress 1.6.4 默认 VPLocalSearchBox 扩展：保留「每篇只显示一行」，并在命中小节标题或正文细节时把链接与详情摘要切换到对应小节锚点
+/*
+ * 基于 VitePress 1.6.4 默认主题组件 VPLocalSearchBox.vue 改写
+ * Copyright (c) 2019-present, Yuxi (Evan) You — MIT License
+ * 上游 MIT 许可全文随仓库保留在 public/VitePress-MIT-LICENSE.txt，随构建站点分发于 /body-asymmetry-guide/VitePress-MIT-LICENSE.txt。
+ */
 import localSearchIndex from '@localSearchIndex'
 import {
   computedAsync,
@@ -14,8 +18,10 @@ import { useFocusTrap } from '@vueuse/integrations/useFocusTrap'
 import Mark from 'mark.js/src/vanilla.js'
 import MiniSearch, { type SearchResult } from 'minisearch'
 import { dataSymbol, inBrowser, useData, useRouter } from 'vitepress'
-// @ts-ignore VitePress 内置页面模块路径解析工具
+// @ts-ignore VitePress 内置页面模块路径解析与多语言翻译回退工具
 import { pathToFile } from 'vitepress/dist/client/app/utils.js'
+// @ts-ignore 复用上游原版翻译查找链（locale -> 全局 translations -> defaultTranslations）
+import { createSearchTranslate } from 'vitepress/dist/client/theme-default/support/translation.js'
 import {
   computed,
   createApp,
@@ -29,7 +35,7 @@ import {
   watchEffect,
   type Ref,
 } from 'vue'
-import { resolveResultSection, type SectionTuple } from './search-section'
+import { resolveResultSection, type SectionTuple } from './search-section.mjs'
 
 const emit = defineEmits<{
   (e: 'close'): void
@@ -53,12 +59,6 @@ interface Result {
   titles: string[]
   sections?: SectionTuple[]
   text?: string
-}
-
-interface PageSectionDom {
-  htmlByAnchor: Map<string, string>
-  titlesByAnchor: Map<string, string[]>
-  plainByAnchor: Map<string, string>
 }
 
 function escapeRegExp(str: string) {
@@ -185,7 +185,7 @@ const mark = computedAsync(async () => {
   return markRaw(new Mark(resultsEl.value))
 }, null)
 
-const cache = new LRUCache<string, PageSectionDom>(16)
+const cache = new LRUCache<string, Map<string, string>>(16)
 
 debouncedWatch(
   () => [searchIndex.value, filterText.value, showDetailedList.value] as const,
@@ -201,11 +201,12 @@ debouncedWatch(
 
     if (!index) return
 
+    // 锚点确定规则：统一由 resolveResultSection 根据索引数据一次性决定链接锚点与标题层级。
+    // 展开或收起「显示详情」只负责读取与隐藏该锚点对应的摘要 DOM，绝不再二次重选或改动锚点，保证两种视图及收起详情后的跳转落点始终一致。
     const tokFn = activeTokenize.value
     const rawHits = index
       .search(filterTextValue)
       .slice(0, 16) as (SearchResult & Result)[]
-    const entryTitles = rawHits.map((r) => r.title)
     results.value = rawHits.map((r) => resolveResultSection(r, filterTextValue, tokFn))
     enableNoResults.value = true
 
@@ -219,9 +220,7 @@ debouncedWatch(
       const mapId = hashPos >= 0 ? id.slice(0, hashPos) : id
       if (cache.get(mapId)) continue
       const htmlByAnchor = new Map<string, string>()
-      const titlesByAnchor = new Map<string, string[]>()
-      const plainByAnchor = new Map<string, string>()
-      cache.set(mapId, { htmlByAnchor, titlesByAnchor, plainByAnchor })
+      cache.set(mapId, htmlByAnchor)
 
       const comp = mod.default ?? mod
       if (comp?.render || comp?.setup) {
@@ -242,37 +241,35 @@ debouncedWatch(
         })
         const div = document.createElement('div')
         app.mount(div)
+        // 先剔除「出处」折叠块，并将包在 section.sec-summary / section.sec-alert 内的标题展开到同一文档层级，防止同级遍历跨过后续「该去医院的信号」与引用列表
+        div.querySelectorAll('details.refs').forEach((d) => d.remove())
+        div.querySelectorAll('section.sec-summary, section.sec-alert').forEach((sec) => {
+          sec.replaceWith(...Array.from(sec.childNodes))
+        })
         const headings = div.querySelectorAll('h1, h2, h3, h4, h5, h6')
-        let curH2 = ''
         headings.forEach((hEl) => {
           const href = hEl.querySelector('a')?.getAttribute('href')
           const anchor = href?.startsWith('#') ? decodeURIComponent(href.slice(1)) : ''
           if (!anchor) return
-          const tag = hEl.tagName.toLowerCase()
-          const cleanH = (hEl.textContent ?? '').replace(/\u200b/g, '').trim()
-          if (tag === 'h2') {
-            curH2 = cleanH
-            titlesByAnchor.set(anchor, [cleanH])
-          } else if (tag === 'h3') {
-            titlesByAnchor.set(anchor, curH2 ? [curH2, cleanH] : [cleanH])
-          }
+          const level = Number.parseInt(hEl.tagName.slice(1), 10)
           let html = ''
-          let plain = ''
           let cur: Element | null = hEl
-          while ((cur = cur.nextElementSibling) && !/^h[1-6]$/i.test(cur.tagName)) {
-            html += cur.outerHTML
-            plain += ' ' + (cur.textContent ?? '')
-          }
-          // 若二级标题（如「练法」）下直接紧跟三级标题（如「研究怎么说」），取到下一个二级标题前的内容作为摘要，避免详情留空
-          if (!html && tag === 'h2') {
-            cur = hEl
-            while ((cur = cur.nextElementSibling) && !/^h[1-2]$/i.test(cur.tagName)) {
-              html += cur.outerHTML
-              plain += ' ' + (cur.textContent ?? '')
+          while ((cur = cur.nextElementSibling)) {
+            if (/^h[1-6]$/i.test(cur.tagName)) {
+              const nextLevel = Number.parseInt(cur.tagName.slice(1), 10)
+              if (level === 1) {
+                // 篇首 H1 摘要展示紧随其后的「先说结论」，遇到后续首个正式二级栏目即停止
+                const nextHref = cur.querySelector('a')?.getAttribute('href')
+                const nextAnc = nextHref?.startsWith('#') ? decodeURIComponent(nextHref.slice(1)) : ''
+                if (nextLevel <= 2 && nextAnc !== '先说结论') break
+              } else if (nextLevel <= level) {
+                // 二三级小节严格截断到下一个同级或更高级标题（因此 H2「练法」自然保留其下两个 H3 子栏目，而 H2「多久能看到变化」在「该去医院的信号」前停止）
+                break
+              }
             }
+            html += cur.outerHTML
           }
           htmlByAnchor.set(anchor, html)
-          plainByAnchor.set(anchor, plain.toLowerCase().replace(/疼/g, '痛'))
         })
         app.unmount()
       }
@@ -280,53 +277,19 @@ debouncedWatch(
     }
 
     const terms = new Set<string>()
-
-    results.value = results.value.map((r, idx) => {
-      const hashPos = r.id.indexOf('#')
-      const baseId = hashPos >= 0 ? r.id.slice(0, hashPos) : r.id
-      let anchor = hashPos >= 0 ? decodeURIComponent(r.id.slice(hashPos + 1)) : ''
-      const domInfo = cache.get(baseId)
-      let titles = Array.isArray(r.titles) ? r.titles : []
-      let title = r.title
-
-      const textOnlyTerms: string[] = []
+    results.value = results.value.map((r) => {
       for (const term in r.match) {
         const cleanTerm = term.startsWith('^') && term.endsWith('$') ? term.slice(1, -1) : term
         if (cleanTerm) terms.add(cleanTerm)
-        const fields = r.match[term] ?? []
-        if (fields.includes('text') && !fields.some((f) => f === 'exact' || f === 'title' || f === 'alias') && cleanTerm.length >= 2) {
-          textOnlyTerms.push(cleanTerm)
-        }
       }
-
-      // 展开「显示详情」时若第一层关键词未切换小节，而正文命中词实际落在某一具体小节，自动定位到该小节并同步摘要
-      if (domInfo && titles.length === 0 && textOnlyTerms.length > 0) {
-        const curPlain = domInfo.plainByAnchor.get(anchor) ?? ''
-        const curHits = textOnlyTerms.filter((t) => curPlain.includes(t)).length
-        let bestAnc = ''
-        let bestHits = curHits
-        for (const [candAnc, candPlain] of domInfo.plainByAnchor.entries()) {
-          if (!domInfo.titlesByAnchor.has(candAnc)) continue
-          const hits = textOnlyTerms.filter((t) => candPlain.includes(t)).length
-          if (hits > bestHits) {
-            bestHits = hits
-            bestAnc = candAnc
-          }
-        }
-        if (bestAnc) {
-          anchor = bestAnc
-          const secT = domInfo.titlesByAnchor.get(bestAnc) ?? []
-          if (secT.length) {
-            const baseEntryTitle = entryTitles[idx] ?? title
-            titles = [baseEntryTitle, ...secT.slice(0, -1)]
-            title = secT[secT.length - 1]!
-          }
-        }
+      if (!showDetailedListValue) {
+        return { ...r, text: '' }
       }
-
-      const text = domInfo?.htmlByAnchor.get(anchor) ?? ''
-      const nextId = anchor ? `${baseId}#${anchor}` : baseId
-      return { ...r, id: nextId, titles, title, text }
+      const hashPos = r.id.indexOf('#')
+      const baseId = hashPos >= 0 ? r.id.slice(0, hashPos) : r.id
+      const anchor = hashPos >= 0 ? decodeURIComponent(r.id.slice(hashPos + 1)) : ''
+      const text = cache.get(baseId)?.get(anchor) ?? ''
+      return { ...r, text }
     })
 
     await nextTick()
@@ -443,35 +406,25 @@ onKeyStroke('Escape', () => {
   emit('close')
 })
 
-const defaultTranslations: Record<string, any> = {
+const defaultTranslations = {
   modal: {
-    displayDetails: '显示详情',
-    resetButtonTitle: '清空',
-    backButtonTitle: '关闭',
-    noResultsText: '没有找到',
+    displayDetails: 'Display detailed list',
+    resetButtonTitle: 'Reset search',
+    backButtonTitle: 'Close search',
+    noResultsText: 'No results for',
     footer: {
-      selectText: '打开',
-      selectKeyAriaLabel: '回车',
-      navigateText: '切换',
-      navigateUpKeyAriaLabel: '向上箭头',
-      navigateDownKeyAriaLabel: '向下箭头',
-      closeText: '关闭',
-      closeKeyAriaLabel: '退出',
+      selectText: 'to select',
+      selectKeyAriaLabel: 'enter',
+      navigateText: 'to navigate',
+      navigateUpKeyAriaLabel: 'up arrow',
+      navigateDownKeyAriaLabel: 'down arrow',
+      closeText: 'to close',
+      closeKeyAriaLabel: 'escape',
     },
   },
 }
 
-function translate(key: string): string {
-  const opts = theme.value.search?.options
-  const locTrans = opts?.locales?.[localeIndex.value]?.translations ?? opts?.translations
-  const parts = key.split('.')
-  let cur: any = locTrans
-  for (const p of parts) cur = cur?.[p]
-  if (typeof cur === 'string') return cur
-  cur = defaultTranslations
-  for (const p of parts) cur = cur?.[p]
-  return typeof cur === 'string' ? cur : key
-}
+const translate = createSearchTranslate(defaultTranslations)
 
 onMounted(() => {
   window.history.pushState(null, '', null)
