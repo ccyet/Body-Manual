@@ -528,7 +528,7 @@ export default defineConfig({
       //    出处栏里的 PMID 和 DOI 直接做成链接，读者不用自己复制去查。
       const CITE = /\[(\d+(?:\s*[,，、\-–—]\s*\d+)*)\]/g
       const HAS_CITE = new RegExp(CITE.source)
-      const SRC = /(PMID[:：]\s*)(\d{5,9})|(doi[:：]\s*)(10\.\d{4,9}\/[^\s，。；;、）)]+)/gi
+      const SRC = /(PMID[:：]\s*)(\d{5,9})|(doi[:：]\s*)(10\.\d{4,9}\/[^\s，。；;、）]+)/gi
       const HAS_SRC = new RegExp(SRC.source, 'i')
       md.core.ruler.push('cite_span', (state) => {
         const refIds: Set<string> = state.env.refIds ?? new Set<string>()
@@ -553,7 +553,9 @@ export default defineConfig({
                 const label = m[1] ?? m[3]
                 let val = m[2] ?? m[4]
                 let tail = ''
-                while (/[.,]$/.test(val)) { tail = val.slice(-1) + tail; val = val.slice(0, -1) }
+                // DOI 里面可以有成对的括号（如 S0140-6736(24)00755-4）；只剥掉末尾的标点和落单的右括号
+                const unbalanced = (v: string) => (v.match(/\)/g)?.length ?? 0) > (v.match(/\(/g)?.length ?? 0)
+                while (/[.,]$/.test(val) || (val.endsWith(')') && unbalanced(val))) { tail = val.slice(-1) + tail; val = val.slice(0, -1) }
                 const url = m[2] ? `https://pubmed.ncbi.nlm.nih.gov/${val}/` : `https://doi.org/${encodeURI(val)}`
                 out.push(mk('text', t.content.slice(last, m.index) + label))
                 out.push(mk('html_inline', `<a class="src-link" href="${esc(url)}" target="_blank" rel="noopener">${esc(val)}</a>`))

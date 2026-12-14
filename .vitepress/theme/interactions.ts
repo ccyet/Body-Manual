@@ -21,7 +21,7 @@ export function setRefs(d: HTMLDetailsElement, open: boolean, animate = true) {
   d.dataset.state = open ? 'open' : 'closed'
   if (open) d.open = true
   const full = body.scrollHeight
-  if (!animate || reduced()) { d.open = open; return }
+  if (!animate || reduced()) { body.style.overflow = ''; d.open = open; return }
   // 只动看得见的那一段：出处很长时，超出一屏的部分直接到位
   const cap = window.innerHeight
   const to = open ? Math.min(full, Math.max(cap, from)) : 0
@@ -32,12 +32,13 @@ export function setRefs(d: HTMLDetailsElement, open: boolean, animate = true) {
     { duration: ms(open ? '--dur-panel' : '--dur-state', open ? 220 : 160), easing: open ? EASE_OUT() : cssVar('--ease-standard', 'cubic-bezier(0.2, 0, 0, 1)') },
   )
   running.set(body, a)
+  // 只收拾自己这一段：被新的操作顶掉时，裁剪交给新动画管
   a.onfinish = () => {
+    if (running.get(body) !== a) return
     body.style.overflow = ''
     if (!open) d.open = false
     running.delete(body)
   }
-  a.oncancel = () => { body.style.overflow = '' }
 }
 
 /* ───────── 落点提示：跳到哪一段，那一段亮一下 ───────── */
@@ -93,7 +94,7 @@ function scrollToY(top: number) {
 }
 
 /* ───────── 引用编号：点一下到对应出处，再点一下回到刚才读的地方 ───────── */
-let back: { y: number; from: HTMLElement; btn: HTMLButtonElement } | null = null
+let back: { top: number; from: HTMLElement; btn: HTMLButtonElement } | null = null
 
 function clearBack() {
   back?.btn.remove()
@@ -105,19 +106,20 @@ function jumpToRef(a: HTMLAnchorElement) {
   const d = li?.closest<HTMLDetailsElement>('details.refs')
   if (!li || !d) return
   clearBack()
-  const y = window.scrollY
+  // 记的是这个编号当时在屏幕上的位置，不是页面坐标：中途转屏、改窗口大小后照样回得准
+  const top = a.getBoundingClientRect().top
   if (!d.open || d.dataset.state === 'closed') setRefs(d, true, false)
   const btn = document.createElement('button')
   btn.type = 'button'
   btn.className = 'ref-back'
   btn.textContent = '回到刚才读的地方'
   li.appendChild(btn)
-  back = { y, from: a, btn }
+  back = { top, from: a, btn }
   btn.addEventListener('click', () => {
     const b = back
     if (!b) return
     clearBack()
-    scrollToY(b.y)
+    scrollToY(window.scrollY + b.from.getBoundingClientRect().top - b.top)
     flash(b.from.closest('.cite'))
   })
   const r = li.getBoundingClientRect()
@@ -149,6 +151,7 @@ export function onDocClick(e: MouseEvent) {
 /* ───────── 换页：新内容轻轻落位，侧栏和顶栏不动 ───────── */
 export function pageEnter() {
   clearBack()
+  stopScroll()
   if (reduced()) return
   const el = document.querySelector<HTMLElement>('.VPDoc .content-container, .VPHome, .NotFound')
   // 只淡入，不带位移：翻页要安静

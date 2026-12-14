@@ -400,6 +400,8 @@ const router = useRouter()
 
 onKeyStroke('Enter', (e) => {
   if (e.isComposing) return
+  // 已经在关了，就不再接收跳转
+  if (closing.value) { e.preventDefault(); return }
   if (e.target instanceof HTMLButtonElement && e.target.type !== 'submit')
     return
   const selectedPackage = results.value[selectedIndex.value]
@@ -688,6 +690,7 @@ function onMouseMove(e: MouseEvent) {
 }
 .shell { animation: sb-in var(--dur-panel) var(--ease-out) both; }
 .closing .backdrop { animation: sb-fade var(--dur-state) var(--ease-standard) reverse both; }
+.closing { pointer-events: none; }
 .closing .shell { animation: sb-out var(--dur-state) var(--ease-standard) both; }
 @keyframes sb-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes sb-in { from { opacity: 0; transform: translateY(-8px) scale(0.985); } to { opacity: 1; transform: none; } }
