@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta name="robots" content="noindex">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>结构查看器（小样）· 身体问题索引</title>
+  <script type="module" crossorigin src="./assets/index-CluV7pWX.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-2z7THvY4.css">
+</head>
+<body>
+<canvas id="stage" tabindex="0" aria-label="三维人体结构"></canvas>
+
+<header class="top">
+  <p class="eyebrow"><span class="dot"></span><span id="region"></span></p>
+  <h1 id="title"></h1>
+  <ul id="legend"></ul>
+</header>
+
+<nav class="bar" aria-label="查看器控制">
+  <div class="seg" id="views"></div>
+  <button type="button" id="reset" class="pill" hidden></button>
+  <div class="seg" id="langs">
+    <button type="button" data-lang="zh" lang="zh-CN">中</button><button type="button" data-lang="ja" lang="ja">日</button><button type="button" data-lang="en" lang="en">EN</button>
+  </div>
+</nav>
+
+<aside id="card" hidden>
+  <p class="kind" id="c-kind"></p>
+  <h2 id="c-main"></h2>
+  <p class="common" id="c-common"></p>
+  <dl>
+    <div><dt>中文</dt><dd id="c-zh"></dd></div>
+    <div><dt>日本語</dt><dd id="c-ja"></dd></div>
+    <div><dt>English</dt><dd id="c-en"></dd></div>
+  </dl>
+  <p class="on" id="c-on"></p>
+  <p class="note" id="c-note"></p>
+  <p class="status" id="c-status"></p>
+  <div class="actions">
+    <button type="button" id="hide-one"></button>
+  </div>
+</aside>
+
+<section id="fb" aria-live="polite">
+  <p id="fb-msg"></p>
+  <img id="fb-img" alt="" hidden>
+</section>
+
+<p id="hint"></p>
+<p id="load" role="status"></p>
+<footer class="credit">模型：Z-Anatomy（CC BY-SA 4.0），源自 BodyParts3D © DBCLS · 身体不对称君</footer>
+
+</body>
+</html>
