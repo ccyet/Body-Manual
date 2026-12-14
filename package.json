@@ -5,7 +5,7 @@
   "description": "网站构建配置：把仓库里的 Markdown 生成为 https://ccyet.github.io/body-asymmetry-guide/",
   "scripts": {
     "dev": "vitepress dev",
-    "build": "vitepress build",
+    "build": "vitepress build && node .vitepress/check-search-index.mjs",
     "preview": "vitepress preview"
   },
   "devDependencies": {
