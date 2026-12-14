@@ -1,0 +1,3243 @@
+import * as THREE from 'three'
+import { OrbitControls } from './vendor/addons/controls/OrbitControls.js'
+import { GLTFLoader } from './vendor/addons/loaders/GLTFLoader.js'
+import { DRACOLoader } from './vendor/addons/loaders/DRACOLoader.js'
+
+const params = new URLSearchParams(location.search)
+const IS_STILL = params.get('still') === '1'
+if (IS_STILL) document.documentElement.classList.add('is-still')
+const manualClock = params.get('manualClock') === '1'
+
+const motionQuery = matchMedia('(prefers-reduced-motion: reduce)')
+let reducedMotion = motionQuery.matches || params.get('reducedMotion') === '1'
+if (reducedMotion) document.documentElement.classList.add('is-reduced-motion')
+
+function isDataSaverEnabled() {
+  if (params.get('saveData') === '1') return true
+  if (params.get('saveData') === '0') return false
+  const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection
+  if (!conn) return false
+  return Boolean(conn.saveData || ['slow-2g', '2g'].includes(conn.effectiveType || ''))
+}
+
+const HOT_IDS = ['P08', 'P02', 'P03', 'R07', 'P05', 'P12', 'P14', 'P16']
+const $ = (id) => document.getElementById(id)
+
+function announceSr(text) {
+  const el = $('sr-announcer')
+  if (!el || !text) return
+  el.textContent = ''
+  requestAnimationFrame(() => { el.textContent = text })
+}
+
+function setInertState(el, shouldBeInert) {
+  if (!el) return
+  if (shouldBeInert) el.setAttribute('inert', '')
+  else el.removeAttribute('inert')
+}
+
+function cubicBezier(p1x, p1y, p2x, p2y) {
+  return (x) => {
+    if (x <= 0) return 0
+    if (x >= 1) return 1
+    let t = x
+    for (let i = 0; i < 6; i++) {
+      const cx = 3 * p1x * t * (1 - t) * (1 - t) + 3 * p2x * t * t * (1 - t) + t * t * t - x
+      const dx = 3 * (1 - t) * (1 - t) * p1x + 6 * (1 - t) * t * (p2x - p1x) + 3 * t * t * (1 - p2x)
+      if (Math.abs(dx) < 1e-6) break
+      t = Math.min(1, Math.max(0, t - cx / dx))
+    }
+    return 3 * p1y * t * (1 - t) * (1 - t) + 3 * p2y * t * t * (1 - t) + t * t * t
+  }
+}
+const easeOut = cubicBezier(0.22, 1.0, 0.36, 1.0)
+const easeStandard = cubicBezier(0.2, 0.0, 0.0, 1.0)
+
+let pack = null
+let muscleMap = {}
+let problemMap = {}
+let regionMap = {}
+let cardAnchors = {}
+let vitMeta = null
+
+let drawerOpen = false
+let activeCat = '体态'          // '体态' | '功能' | '康复' | '按部位'
+let activeBrowseRegion = 0      // 0 = 全部部位, 1..7 = 指定分区
+let activeRegionFocusId = null  // 分区飞入激活态
+let searchQuery = ''
+let activeProblemId = null
+let activeLayer = 'superficial' // 'superficial' | 'deep' | 'bone'
+let stageStyle = 'paper'        // 浅色页 -> 'paper'，深色页 -> 'dark'
+let pickedCardId = null
+let hoveredCardId = null
+let suppressHoverUntil = 0
+let sheetMode = 'peek'
+let userMovedView = false
+let headClippedByCrop = false   // 当非头颈局部特写上缘将裁切头部时，自动隐去半透明头壳避免半截脏裁切
+let inViewport = true
+let modelReady = false
+let isSoftwareGl = false
+let prewarmDone = false
+
+let curPoseT = 1.0              // 1.0 = 维特鲁威展臂默认态，0.0 = 自然垂臂站姿
+let poseFlight = null
+const morphBuckets = []
+
+let staggerTimers = []
+let staggerQueue = []
+let staggerElapsed = 0
+let deferredStreamTimer = null
+
+let renderer, scene, camera, controls, dracoLoader, gltfLoader
+let hemiLight, keyLight, fillLight, rimBack, shadowPlane
+const backdropTexCache = {}
+const bucketEntries = []
+const bucketByMesh = new Map()
+const loadedRegions = new Set()
+const loadingRegions = new Map()
+
+let ySole = 0.0067
+let yCrown = 1.6980
+let bodyHeight = 1.6913
+let curShiftX = -0.16
+let curShiftY = 0.0
+let camFlight = null
+let mobileSpinVel = 0
+
+// 定稿材质（暖灰象牙石膏 × 提亮铁胆墨褐素描，陶土红仅用于点亮与主按钮）
+const PALETTE = {
+  dark: {
+    muscleSup: new THREE.Color(0x9b9589),
+    muscleDeep: new THREE.Color(0x868075),
+    statueFace: new THREE.Color(0xaea89c),
+    boneDefault: new THREE.Color(0xcbc4b6),
+    boneRef: new THREE.Color(0xbab3a6),
+    ghost: new THREE.Color(0x333539),
+    headGhost: new THREE.Color(0x43464c),
+    ghostRimCol: new THREE.Color(0x8e877a),
+    hiGroup: new THREE.Color(0xc6573c),
+    hiPick: new THREE.Color(0xdc6c4f),
+    hiDim: new THREE.Color(0x633c32),
+    emGroup: new THREE.Color(0x160401),
+    emPick: new THREE.Color(0x280903),
+    emDim: new THREE.Color(0x050100),
+    sculptMuscle: 0.88,
+    sculptFace: 0.56,
+    sculptBone: 0.48,
+    shadowOp: 0.54,
+    bgStops: ['#1b1e23', '#13161b', '#0d0f13'],
+    vitMain: 'rgba(218, 211, 197, 0.31)',
+    vitGuide: 'rgba(218, 211, 197, 0.16)',
+    vitGhost: 'rgba(218, 211, 197, 0.095)',
+    vitDot: 'rgba(218, 211, 197, 0.34)',
+  },
+  paper: {
+    muscleSup: new THREE.Color(0xa69a89),
+    muscleDeep: new THREE.Color(0x908474),
+    statueFace: new THREE.Color(0xb5aa9a),
+    boneDefault: new THREE.Color(0xd2cab9),
+    boneRef: new THREE.Color(0xc2baa9),
+    ghost: new THREE.Color(0x938a7d),
+    headGhost: new THREE.Color(0x999083),
+    ghostRimCol: new THREE.Color(0x706759),
+    hiGroup: new THREE.Color(0xbd5035),
+    hiPick: new THREE.Color(0xd26245),
+    hiDim: new THREE.Color(0x86574b),
+    emGroup: new THREE.Color(0x110301),
+    emPick: new THREE.Color(0x220702),
+    emDim: new THREE.Color(0x040100),
+    sculptMuscle: 0.94,
+    sculptFace: 0.60,
+    sculptBone: 0.56,
+    shadowOp: 0.18,
+    bgStops: ['#f2ece0', '#eae3d3', '#dfd6c3'],
+    vitMain: 'rgba(64, 54, 43, 0.33)',
+    vitGuide: 'rgba(64, 54, 43, 0.17)',
+    vitGhost: 'rgba(68, 57, 45, 0.105)',
+    vitDot: 'rgba(64, 54, 43, 0.35)',
+  },
+}
+const EMISSIVE_NONE = new THREE.Color(0x000000)
+
+function pal() {
+  return PALETTE[stageStyle] || PALETTE.paper
+}
+
+function shortProblemTitle(p) {
+  return p.title.zh.split(/[、，]/)[0]
+}
+
+function parseMuscleDisplay(m) {
+  const common = m.common.zh.trim()
+  const rawFormal = m.name.zh.trim()
+  const parenMatches = [...rawFormal.matchAll(/（([^）]+)）/g)].map((x) => x[1])
+  let coreFormal = rawFormal.replace(/（[^）]*）/g, '').trim()
+  let extraNote = parenMatches.join('、')
+
+  const parts = coreFormal.split('、')
+  let compactShort = parts.length >= 2 ? (coreFormal.length > 4 ? `${parts[0]}` : coreFormal) : coreFormal
+  if (m.id === '4-2') compactShort = '深层腹肌'
+  if (parts.length >= 3) {
+    if (!extraNote) extraNote = `包含${rawFormal}`
+    coreFormal = `${parts[0]}、${parts[1]}等`
+  }
+  const label = common && common !== coreFormal ? `${common} · ${coreFormal}` : coreFormal
+  return { label, compactShort, coreFormal, rawFormal, extraNote }
+}
+
+function createBucketMaterials(kind, layer, hasMorph = false) {
+  const isBone = kind === 'bone'
+  const isStatueFace = kind === 'statue_face'
+  const p = pal()
+  const baseCol = isBone
+    ? p.boneDefault.clone()
+    : (isStatueFace ? p.statueFace.clone() : (layer === 'deep' ? p.muscleDeep.clone() : p.muscleSup.clone()))
+
+  const uniforms = {
+    uTint: { value: baseCol.clone() },
+    uEmissive: { value: EMISSIVE_NONE.clone() },
+    uRimCol: { value: p.ghostRimCol.clone() },
+    uSculpt: { value: isBone ? 0.42 : (isStatueFace ? 0.58 : 0.84) },
+    uGhostRim: { value: 0.0 },
+  }
+
+  const patchShader = (shader) => {
+    Object.assign(shader.uniforms, uniforms)
+    shader.fragmentShader =
+      `
+      uniform vec3 uTint;
+      uniform vec3 uEmissive;
+      uniform vec3 uRimCol;
+      uniform float uSculpt;
+      uniform float uGhostRim;
+      ` + shader.fragmentShader
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      `
+      #include <color_fragment>
+      diffuseColor.rgb *= uTint;
+      `,
+    )
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `
+      #include <emissivemap_fragment>
+      vec3 vDir = normalize(vViewPosition);
+      float ndv = clamp(abs(dot(normal, vDir)), 0.0, 1.0);
+
+      float groove = mix(1.0, mix(0.24, 1.12, smoothstep(0.05, 0.90, pow(ndv, 0.70))), uSculpt);
+      diffuseColor.rgb *= groove;
+
+      totalEmissiveRadiance += uEmissive * mix(0.55, 1.12, pow(ndv, 1.1));
+
+      float rim = pow(1.0 - ndv, 3.2);
+      totalEmissiveRadiance += uRimCol * rim * (0.045 + uGhostRim * 0.20);
+      `,
+    )
+  }
+
+  const keySuffix = hasMorph ? 'morph-b1' : 'static-b1'
+  const matOpaque = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: isBone ? 0.87 : (isStatueFace ? 0.90 : 0.92),
+    metalness: 0.0,
+    side: THREE.FrontSide,
+    transparent: false,
+    opacity: 1.0,
+    depthWrite: true,
+  })
+  matOpaque.onBeforeCompile = patchShader
+  matOpaque.customProgramCacheKey = () => `vitruvian-exhibit-opaque-${keySuffix}`
+
+  const matTrans = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: isBone ? 0.88 : (isStatueFace ? 0.90 : 0.92),
+    metalness: 0.0,
+    side: THREE.FrontSide,
+    forceSinglePass: true,
+    transparent: true,
+    opacity: 0.1,
+    depthWrite: false,
+  })
+  matTrans.onBeforeCompile = patchShader
+  matTrans.customProgramCacheKey = () => `vitruvian-exhibit-trans-${keySuffix}`
+
+  return { matOpaque, matTrans, uniforms }
+}
+
+function buildGroundShadowTexture() {
+  const c = document.createElement('canvas')
+  c.width = 256
+  c.height = 256
+  const ctx = c.getContext('2d')
+  const g = ctx.createRadialGradient(128, 128, 8, 128, 128, 116)
+  g.addColorStop(0, 'rgba(0, 0, 0, 0.48)')
+  g.addColorStop(0.55, 'rgba(0, 0, 0, 0.15)')
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, 256, 256)
+  return new THREE.CanvasTexture(c)
+}
+
+function getStageBackdropTexture(mode) {
+  if (backdropTexCache[mode]) return backdropTexCache[mode]
+  const p = PALETTE[mode] || PALETTE.paper
+  const stops = p.bgStops
+  const c = document.createElement('canvas')
+  c.width = 512
+  c.height = 512
+  const ctx = c.getContext('2d')
+  const g = ctx.createRadialGradient(512 * 0.63, 512 * 0.49, 24, 512 * 0.62, 512 * 0.50, 390)
+  g.addColorStop(0, stops[0])
+  g.addColorStop(0.66, stops[1])
+  g.addColorStop(1, stops[2])
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, 512, 512)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  backdropTexCache[mode] = tex
+  return tex
+}
+
+function applyVitruvianCssTokens() {
+  const p = pal()
+  const rootStyle = document.documentElement.style
+  rootStyle.setProperty('--vit-main-stroke', p.vitMain)
+  rootStyle.setProperty('--vit-guide-stroke', p.vitGuide)
+  rootStyle.setProperty('--vit-ghost-stroke', p.vitGhost)
+  rootStyle.setProperty('--vit-center-fill', p.vitDot)
+  rootStyle.setProperty('--stage-bg', p.bgStops[1])
+}
+
+function applyStageLightingForStyle(mode) {
+  applyVitruvianCssTokens()
+  if (!scene) return
+  scene.background = getStageBackdropTexture(mode)
+  if (mode === 'paper') {
+    hemiLight.color.setHex(0xfffcf5)
+    hemiLight.groundColor.setHex(0x62584b)
+    hemiLight.intensity = 0.88
+    keyLight.color.setHex(0xfffaf1)
+    keyLight.intensity = 1.66
+    fillLight.color.setHex(0xd4cbbd)
+    fillLight.intensity = 0.28
+    rimBack.color.setHex(0xf4ead8)
+    rimBack.intensity = 0.44
+  } else {
+    hemiLight.color.setHex(0xebe6dc)
+    hemiLight.groundColor.setHex(0x181816)
+    hemiLight.intensity = 0.90
+    keyLight.color.setHex(0xfffaf2)
+    keyLight.intensity = 1.72
+    fillLight.color.setHex(0xb0aa9f)
+    fillLight.intensity = 0.34
+    rimBack.color.setHex(0xe2dacb)
+    rimBack.intensity = 0.80
+  }
+  if (shadowPlane) shadowPlane.material.opacity = pal().shadowOp
+  for (const b of bucketEntries) {
+    b.uniforms.uRimCol.value.copy(pal().ghostRimCol)
+  }
+}
+
+function setupThree() {
+  const canvas = $('gl-canvas')
+  const shell = $('stage-shell')
+
+  if (params.get('nogl') === '1') {
+    throw new Error('Simulated WebGL unavailable')
+  }
+
+  renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    alpha: false,
+    powerPreference: 'high-performance',
+    preserveDrawingBuffer: true,
+  })
+  const gl = renderer.getContext()
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info')
+  const gpuName = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : ''
+  isSoftwareGl = /SwiftShader|Subzero|llvmpipe|Software|Basic Render/i.test(gpuName)
+
+  const maxDpr = isSoftwareGl ? 0.75 : (window.innerWidth <= 820 ? 1.75 : 2)
+  renderer.setPixelRatio(isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio || 1, maxDpr))
+  renderer.setSize(shell.clientWidth, shell.clientHeight, false)
+  renderer.outputColorSpace = THREE.SRGBColorSpace
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMappingExposure = 1.02
+
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault()
+    enterFallbackMode()
+  })
+
+  scene = new THREE.Scene()
+  camera = new THREE.PerspectiveCamera(24, shell.clientWidth / shell.clientHeight, 0.04, 22)
+
+  hemiLight = new THREE.HemisphereLight(0xdfe6f0, 0x181c24, 0.96)
+  scene.add(hemiLight)
+
+  keyLight = new THREE.DirectionalLight(0xfffaf2, 1.84)
+  keyLight.position.set(-0.70, 0.86, 1.22)
+  camera.add(keyLight)
+
+  fillLight = new THREE.DirectionalLight(0x9ab0c4, 0.36)
+  fillLight.position.set(0.95, -0.16, 0.76)
+  camera.add(fillLight)
+
+  rimBack = new THREE.DirectionalLight(0x78c0d8, 0.92)
+  rimBack.position.set(0.82, 0.44, -1.22)
+  camera.add(rimBack)
+
+  scene.add(camera)
+
+  shadowPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.76, 0.50),
+    new THREE.MeshBasicMaterial({
+      map: buildGroundShadowTexture(),
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.58,
+    }),
+  )
+  shadowPlane.rotation.x = -Math.PI / 2
+  shadowPlane.position.set(0, ySole - 0.002, 0.01)
+  scene.add(shadowPlane)
+
+  applyStageLightingForStyle(stageStyle)
+
+  controls = new OrbitControls(camera, canvas)
+  controls.enableDamping = true
+  controls.dampingFactor = 0.11
+  controls.rotateSpeed = 0.78
+  controls.zoomSpeed = 0.85
+  controls.enablePan = false
+  controls.minPolarAngle = THREE.MathUtils.degToRad(30)
+  controls.maxPolarAngle = THREE.MathUtils.degToRad(142)
+
+  const syncControlMode = () => {
+    controls.enabled = window.innerWidth > 820
+  }
+  syncControlMode()
+
+  const interruptFlight = () => {
+    camFlight = null
+    mobileSpinVel = 0
+  }
+
+  let downState = null
+  canvas.addEventListener('pointerdown', (e) => {
+    interruptFlight()
+    downState = {
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      moved: false,
+      horizLocked: null,
+    }
+  })
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (downState && e.pointerId === downState.id) {
+      const dxTotal = e.clientX - downState.startX
+      const dyTotal = e.clientY - downState.startY
+      if (Math.hypot(dxTotal, dyTotal) > 6) {
+        downState.moved = true
+      }
+      if (window.innerWidth <= 820) {
+        if (downState.horizLocked === null && (Math.abs(dxTotal) > 5 || Math.abs(dyTotal) > 5)) {
+          downState.horizLocked = Math.abs(dxTotal) >= Math.abs(dyTotal)
+        }
+        if (downState.horizLocked) {
+          const stepDx = e.clientX - downState.lastX
+          downState.lastX = e.clientX
+          rotateAzimuthBy(-stepDx * 0.0085)
+          mobileSpinVel = -stepDx * 0.0085
+          markUserMovedView()
+          requestFrame()
+        }
+      } else if (downState.moved) {
+        markUserMovedView()
+      }
+      return
+    }
+    if (window.innerWidth > 820 && !downState) {
+      handleCanvasHover(e.clientX, e.clientY)
+    }
+  })
+
+  canvas.addEventListener('pointerleave', () => setHoveredCard(null))
+
+  canvas.addEventListener('pointerup', (e) => {
+    const d = downState
+    downState = null
+    if (!d || d.id !== e.pointerId) return
+    if (d.moved) {
+      markUserMovedView()
+      scheduleIdleRegionCheck()
+      return
+    }
+    handleCanvasTap(e.clientX, e.clientY)
+  })
+
+  canvas.addEventListener('pointercancel', () => {
+    downState = null
+  })
+
+  canvas.addEventListener('wheel', () => {
+    interruptFlight()
+    markUserMovedView()
+    scheduleIdleRegionCheck()
+    requestFrame()
+  }, { passive: true })
+
+  // 画布键盘旋转与缩放无障碍支持
+  canvas.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      interruptFlight()
+      rotateAzimuthBy(THREE.MathUtils.degToRad(12))
+      markUserMovedView()
+      requestFrame()
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      interruptFlight()
+      rotateAzimuthBy(THREE.MathUtils.degToRad(-12))
+      markUserMovedView()
+      requestFrame()
+    } else if (e.key === '+' || e.key === '=' || e.key === '-') {
+      e.preventDefault()
+      interruptFlight()
+      const factor = e.key === '-' ? 1.12 : 0.89
+      const off = camera.position.clone().sub(controls.target)
+      const nextLen = THREE.MathUtils.clamp(off.length() * factor, controls.minDistance, controls.maxDistance)
+      off.setLength(nextLen)
+      camera.position.copy(controls.target).add(off)
+      markUserMovedView()
+      requestFrame()
+    } else if (e.key === '0' || e.key === 'Home') {
+      e.preventDefault()
+      resetToFullBody(false)
+    }
+  })
+
+  controls.addEventListener('change', () => {
+    requestFrame()
+  })
+
+  window.addEventListener('resize', () => {
+    syncControlMode()
+    onResize()
+  })
+
+  const io = new IntersectionObserver((entries) => {
+    inViewport = entries[0]?.isIntersecting ?? true
+    if (inViewport) requestFrame()
+  }, { threshold: 0.05 })
+  io.observe(shell)
+}
+
+function scheduleIdleTransparentPrewarm() {
+  if (isSoftwareGl || prewarmDone || IS_STILL) return
+  let idx = 0
+  const scheduleNext = (fn) => {
+    if (window.requestIdleCallback) window.requestIdleCallback(fn, { timeout: 80 })
+    else setTimeout(fn, 16)
+  }
+
+  const runSlice = () => {
+    if (!renderer || !scene || !camera || prewarmDone) return
+    if (camFlight || poseFlight) {
+      setTimeout(runSlice, 80)
+      return
+    }
+    const step = idx === 0 ? 1 : 6
+    const end = Math.min(bucketEntries.length, idx + step)
+    const swapped = []
+    for (let i = idx; i < end; i++) {
+      const b = bucketEntries[i]
+      if (b.mesh.material !== b.matTrans) {
+        swapped.push({ b, prevMat: b.mesh.material, prevVis: b.mesh.visible, prevCull: b.mesh.frustumCulled })
+        b.mesh.material = b.matTrans
+        b.mesh.frustumCulled = false
+        b.mesh.visible = true
+      }
+    }
+    if (swapped.length > 0) {
+      renderer.setScissorTest(true)
+      renderer.setScissor(0, 0, 1, 1)
+      renderer.render(scene, camera)
+      for (const item of swapped) {
+        item.b.mesh.material = item.prevMat
+        item.b.mesh.frustumCulled = item.prevCull
+        item.b.mesh.visible = item.prevVis
+      }
+      renderer.render(scene, camera)
+      renderer.setScissorTest(false)
+    }
+    idx = end
+    if (idx < bucketEntries.length) {
+      scheduleNext(runSlice)
+    } else {
+      prewarmDone = true
+    }
+  }
+  setTimeout(() => scheduleNext(runSlice), 80)
+}
+
+function applyCameraViewOffset(shiftXRatio, shiftYRatio) {
+  if (!camera) return
+  curShiftX = shiftXRatio
+  curShiftY = shiftYRatio
+  const shell = $('stage-shell')
+  const w = Math.max(1, shell.clientWidth)
+  const h = Math.max(1, shell.clientHeight)
+  camera.aspect = w / h
+  if (Math.abs(shiftXRatio) < 1e-5 && Math.abs(shiftYRatio) < 1e-5) {
+    camera.clearViewOffset()
+  } else {
+    camera.setViewOffset(w, h, shiftXRatio * w, shiftYRatio * h, w, h)
+  }
+  camera.updateProjectionMatrix()
+}
+
+function rotateAzimuthBy(deltaRad) {
+  if (!camera || !controls) return
+  const offset = camera.position.clone().sub(controls.target)
+  const cos = Math.cos(deltaRad)
+  const sin = Math.sin(deltaRad)
+  const nx = offset.x * cos + offset.z * sin
+  const nz = -offset.x * sin + offset.z * cos
+  offset.x = nx
+  offset.z = nz
+  camera.position.copy(controls.target).add(offset)
+  camera.lookAt(controls.target)
+}
+
+function currentAzimuthDeg() {
+  if (!camera || !controls) return 0
+  const off = camera.position.clone().sub(controls.target)
+  return THREE.MathUtils.radToDeg(Math.atan2(off.x, off.z))
+}
+
+function applyPoseMorph(t) {
+  curPoseT = THREE.MathUtils.clamp(t, 0, 1)
+  const wMid = 4 * curPoseT * (1 - curPoseT)
+  const wVit = curPoseT * (2 * curPoseT - 1)
+  for (const b of morphBuckets) {
+    const inf = b.mesh.morphTargetInfluences
+    if (inf && inf.length >= 2) {
+      inf[0] = wMid
+      inf[1] = wVit
+    }
+  }
+}
+
+function restoreLod0ForMorphIfNeeded() {
+  for (const b of morphBuckets) {
+    if (b.hiGeoActive && b.lod0Geo) {
+      const hiGeo = b.mesh.geometry
+      b.mesh.geometry = b.lod0Geo
+      b.mesh.updateMorphTargets()
+      b.hiGeoActive = false
+      loadedRegions.delete(b.region)
+      if (hiGeo !== b.lod0Geo) hiGeo.dispose()
+    }
+  }
+}
+
+function startPoseTransition(targetT, instant = false) {
+  if (targetT > 0.001) {
+    restoreLod0ForMorphIfNeeded()
+  }
+  if (instant || reducedMotion || IS_STILL || Math.abs(targetT - curPoseT) < 1e-4) {
+    poseFlight = null
+    applyPoseMorph(targetT)
+    requestFrame()
+    return
+  }
+  // 从当帧实时 curPoseT 无缝接上，零动画锁
+  poseFlight = {
+    t: 0,
+    dur: 0.50,
+    fromT: curPoseT,
+    toT: targetT,
+  }
+  requestFrame()
+}
+
+function markUserMovedView() {
+  if (!userMovedView) {
+    userMovedView = true
+    updateVitruvianVisibility()
+    updateResetViewVisibility()
+    startPoseTransition(0.0, false)
+  }
+}
+
+function updateResetViewVisibility() {
+  const show = !activeProblemId && !pickedCardId && (userMovedView || activeRegionFocusId !== null || activeLayer !== 'superficial')
+  $('reset-view-btn').dataset.show = String(show)
+}
+
+function updateVitruvianVisibility() {
+  const show = !activeProblemId && !pickedCardId && !userMovedView && activeRegionFocusId === null
+  $('vitruvian-layer').dataset.show = String(show)
+}
+
+function projectCoronalPoint(xWorld, yWorld) {
+  const shell = $('stage-shell')
+  const v = new THREE.Vector3(xWorld, yWorld, 0).project(camera)
+  return {
+    x: (v.x * 0.5 + 0.5) * shell.clientWidth,
+    y: (-v.y * 0.5 + 0.5) * shell.clientHeight,
+  }
+}
+
+function renderVitruvianDiagram() {
+  if (!camera || !vitMeta) return
+  const svg = $('vitruvian-svg')
+  const shell = $('stage-shell')
+  const sw = shell.clientWidth
+  const sh = shell.clientHeight
+  svg.setAttribute('viewBox', `0 0 ${sw} ${sh}`)
+
+  const H = vitMeta.heightH
+  const armY = ySole + (vitMeta.shoulderRatio - 0.02) * H
+  const pSole = projectCoronalPoint(0, ySole)
+  const pCrown = projectCoronalPoint(0, yCrown)
+  const pLeft = projectCoronalPoint(-H * 0.5, armY)
+  const pRight = projectCoronalPoint(H * 0.5, armY)
+
+  const cx = (pLeft.x + pRight.x) * 0.5
+  const sqBottom = pSole.y
+  const sqTop = pCrown.y
+  const sqH = sqBottom - sqTop
+  const sqLeft = cx - sqH * 0.5
+  const sqRight = cx + sqH * 0.5
+
+  const navelR = vitMeta.navelRatio || 0.605
+  const pubisR = vitMeta.pubisRatio || 0.50
+  const circleCy = sqBottom - navelR * sqH
+  const circleR = navelR * sqH
+
+  const NS = 'http://www.w3.org/2000/svg'
+  const el = (tag, attrs) => {
+    const node = document.createElementNS(NS, tag)
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v))
+    return node
+  }
+
+  const gMain = $('vit-main-group')
+  const mainNodes = [
+    el('circle', { cx: cx.toFixed(2), cy: circleCy.toFixed(2), r: circleR.toFixed(2) }),
+    el('rect', { x: sqLeft.toFixed(2), y: sqTop.toFixed(2), width: sqH.toFixed(2), height: sqH.toFixed(2) }),
+    el('circle', { class: 'vit-center-dot', cx: cx.toFixed(2), cy: circleCy.toFixed(2), r: '1.5' }),
+  ]
+
+  const rulerY = sqBottom + Math.max(8, sqH * 0.017)
+  if (rulerY < sh - 24) {
+    mainNodes.push(el('line', { x1: sqLeft.toFixed(2), y1: rulerY.toFixed(2), x2: sqRight.toFixed(2), y2: rulerY.toFixed(2) }))
+    for (let i = 0; i <= 24; i++) {
+      const isQuarter = i % 6 === 0
+      const isOuterPalm = i < 6 || i > 18
+      if (!isQuarter && !isOuterPalm) continue
+      const tx = sqLeft + (i / 24) * sqH
+      const tickLen = isQuarter ? 6.2 : 3.4
+      mainNodes.push(el('line', {
+        x1: tx.toFixed(2),
+        y1: (rulerY - tickLen * 0.5).toFixed(2),
+        x2: tx.toFixed(2),
+        y2: (rulerY + tickLen * 0.5).toFixed(2),
+      }))
+    }
+  }
+  gMain.replaceChildren(...mainNodes)
+
+  const gGuides = $('vit-guides-group')
+  const guideNodes = [
+    el('line', { x1: cx.toFixed(2), y1: (circleCy - circleR - 6).toFixed(2), x2: cx.toFixed(2), y2: sqTop.toFixed(2) }),
+    el('line', { x1: cx.toFixed(2), y1: sqBottom.toFixed(2), x2: cx.toFixed(2), y2: (rulerY + 4).toFixed(2) }),
+    el('line', { x1: (sqLeft - 7).toFixed(2), y1: circleCy.toFixed(2), x2: (sqLeft + 6).toFixed(2), y2: circleCy.toFixed(2) }),
+    el('line', { x1: (sqRight - 6).toFixed(2), y1: circleCy.toFixed(2), x2: (sqRight + 7).toFixed(2), y2: circleCy.toFixed(2) }),
+  ]
+
+  const hDivs = [vitMeta.chinRatio || 0.875, 0.75, pubisR, 0.25]
+  for (const r of hDivs) {
+    const ty = sqBottom - r * sqH
+    const isHalf = Math.abs(r - pubisR) < 0.01
+    const tkIn = isHalf ? 12 : 7.5
+    const tkOut = isHalf ? 6 : 0
+    guideNodes.push(
+      el('line', { x1: (sqLeft - tkOut).toFixed(2), y1: ty.toFixed(2), x2: (sqLeft + tkIn).toFixed(2), y2: ty.toFixed(2) }),
+      el('line', { x1: (sqRight - tkIn).toFixed(2), y1: ty.toFixed(2), x2: (sqRight + tkOut).toFixed(2), y2: ty.toFixed(2) }),
+    )
+  }
+  for (const u of [-0.25, 0, 0.25]) {
+    const tx = cx + u * sqH
+    guideNodes.push(el('line', { x1: tx.toFixed(2), y1: (sqTop - 4.0).toFixed(2), x2: tx.toFixed(2), y2: (sqTop + 4.0).toFixed(2) }))
+  }
+  const ext = 9
+  for (const sx of [sqLeft, sqRight]) {
+    const dx = sx === sqLeft ? -ext : ext
+    guideNodes.push(
+      el('line', { x1: sx.toFixed(2), y1: sqTop.toFixed(2), x2: (sx + dx).toFixed(2), y2: sqTop.toFixed(2) }),
+      el('line', { x1: sx.toFixed(2), y1: sqBottom.toFixed(2), x2: (sx + dx).toFixed(2), y2: sqBottom.toFixed(2) }),
+      el('line', { x1: sx.toFixed(2), y1: sqTop.toFixed(2), x2: sx.toFixed(2), y2: (sqTop - ext).toFixed(2) }),
+      el('line', { x1: sx.toFixed(2), y1: sqBottom.toFixed(2), x2: sx.toFixed(2), y2: (sqBottom + ext).toFixed(2) }),
+    )
+  }
+  gGuides.replaceChildren(...guideNodes)
+
+  const gGhost = $('vit-ghost-group')
+  const ghostNodes = []
+  if (Array.isArray(vitMeta.ghostPolylines)) {
+    for (const poly of vitMeta.ghostPolylines) {
+      if (poly.length < 4) continue
+      const d = poly
+        .map(([u, v], idx) => `${idx === 0 ? 'M' : 'L'}${(cx + u * sqH).toFixed(1)},${(sqBottom - v * sqH).toFixed(1)}`)
+        .join(' ')
+      ghostNodes.push(el('path', { d }))
+    }
+  }
+  gGhost.replaceChildren(...ghostNodes)
+}
+
+function onResize() {
+  if (!renderer || !camera) return
+  const shell = $('stage-shell')
+  const w = shell.clientWidth
+  const h = shell.clientHeight
+  const maxDpr = isSoftwareGl ? 0.75 : (window.innerWidth <= 820 ? 1.75 : 2)
+  renderer.setPixelRatio(isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio || 1, maxDpr))
+  renderer.setSize(w, h, false)
+  applyCameraViewOffset(curShiftX, curShiftY)
+  if (!userMovedView && !camFlight && modelReady) {
+    if (pickedCardId) focusPickedCardCamera(pickedCardId, true)
+    else if (activeProblemId) focusProblemCamera(problemMap[activeProblemId], true)
+    else if (activeRegionFocusId) flyToRegion(activeRegionFocusId, true)
+    else frameVitruvianDefault(true)
+  } else {
+    renderVitruvianDiagram()
+  }
+  requestFrame()
+}
+
+// ---------- 光学移轴精确透视占比求解器 ----------
+const probeCam = new THREE.PerspectiveCamera(24, 1, 0.04, 22)
+
+function getStageLayoutRects() {
+  const shell = $('stage-shell')
+  const sRect = shell.getBoundingClientRect()
+  const w = Math.max(320, shell.clientWidth)
+  const h = Math.max(480, shell.clientHeight)
+  const isMobile = w <= 820
+
+  if (!isMobile) {
+    const hudEl = $('hud-left')
+    const hRect = hudEl.getBoundingClientRect()
+    const panelLeft = Math.max(16, hRect.left - sRect.left)
+    const panelRight = Math.max(280, Math.min(w * 0.45, hRect.right - sRect.left))
+    const credEl = document.querySelector('.stage-credit')
+    const cRect = credEl ? credEl.getBoundingClientRect() : null
+    const creditTop = (cRect && cRect.height > 0) ? Math.min(h - 24, cRect.top - sRect.top) : (h - 28)
+    return {
+      w,
+      h,
+      isMobile: false,
+      panelLeft,
+      panelRight,
+      creditTop,
+      openLeft: panelRight,
+      openRight: w,
+      openW: Math.max(240, w - panelRight),
+      usableLeft: panelRight,
+      usableRight: w,
+      usableTop: 0,
+      usableBottom: creditTop,
+      usableW: Math.max(240, w - panelRight),
+      usableH: Math.max(320, creditTop),
+    }
+  }
+
+  const heroEl = document.querySelector('.hero-copy')
+  const heroRect = heroEl ? heroEl.getBoundingClientRect() : null
+  const heroBottom = (!activeProblemId && !pickedCardId && heroRect && heroRect.height > 4)
+    ? Math.max(60, heroRect.bottom - sRect.top)
+    : 14
+
+  const hudBotEl = $('hud-bottom')
+  const hbRect = hudBotEl ? hudBotEl.getBoundingClientRect() : null
+  const hudBottomTop = (!activeProblemId && !pickedCardId && hbRect && hbRect.height > 4)
+    ? Math.min(h - 80, hbRect.top - sRect.top)
+    : (h - 140)
+
+  const abEl = $('active-box')
+  const aiEl = $('active-inner')
+  const abRect = abEl ? abEl.getBoundingClientRect() : null
+  const innerEstH = aiEl ? Math.min(h * 0.48, aiEl.scrollHeight || 0) : 108
+  const sheetH = Math.max(abRect ? abRect.height : 0, innerEstH)
+  const sheetTop = (activeProblemId || pickedCardId)
+    ? Math.max(h * 0.46, Math.min(h - 96, h - 28 - sheetH))
+    : hudBottomTop
+
+  return {
+    w,
+    h,
+    isMobile: true,
+    heroBottom,
+    hudBottomTop,
+    sheetTop,
+    usableLeft: 12,
+    usableRight: w - 12,
+    usableTop: 14,
+    usableBottom: Math.max(220, sheetTop - 10),
+    usableW: Math.max(200, w - 24),
+    usableH: Math.max(200, sheetTop - 24),
+  }
+}
+
+function currentSpherical() {
+  const off = camera.position.clone().sub(controls.target)
+  const dist = Math.max(0.2, off.length())
+  const el = Math.asin(THREE.MathUtils.clamp(off.y / dist, -0.95, 0.95))
+  const az = Math.atan2(off.x, off.z)
+  return { az, el, dist, target: controls.target.clone(), shiftX: curShiftX, shiftY: curShiftY }
+}
+
+// 默认维特鲁威全身正面展品构图：
+// - 桌面：大圆四边留白差 < 0.1%，人体高 ~75.2%；
+// - 手机：展臂人体放大至 92.0% 舞台宽，并以「大圆顶..足底标尺」整体几何中心对齐标题与层切换条中点，令标题、圆与人体、层切换、药丸栏四段间距均匀。
+function computeVitruvianDefaultPose() {
+  const L = getStageLayoutRects()
+  const vFov = THREE.MathUtils.degToRad(camera.fov)
+  const H = bodyHeight
+  const navelR = vitMeta?.navelRatio || 0.605
+
+  if (!L.isMobile) {
+    const circleDiamWorld = 2 * navelR * H
+    const circleCenterY = ySole + navelR * H
+    const targetCircleDiamPx = Math.min(L.h * 0.908, L.openW * 0.906)
+    const scalePxPerM = targetCircleDiamPx / circleDiamWorld
+    const dist = (L.h * 0.5) / (scalePxPerM * Math.tan(vFov * 0.5))
+    const cx = L.openLeft + L.openW * 0.5
+    const cy = L.h * 0.5
+    return {
+      az: 0,
+      el: 0,
+      dist,
+      target: new THREE.Vector3(0, circleCenterY, 0),
+      shiftX: 0.5 - (cx / L.w),
+      shiftY: 0.5 - (cy / L.h),
+    }
+  }
+
+  // 手机竖屏：人体放大至 92.0% 舞台宽，将「圆顶（ySole + 2*navelR*H）至底标尺（ySole - 0.02*H）」整体居中于标题下缘与层切换条上缘之间
+  const targetHumanWidthPx = L.w * 0.920
+  const scalePxPerM = targetHumanWidthPx / H
+  const dist = (L.h * 0.5) / (scalePxPerM * Math.tan(vFov * 0.5))
+  const graphicMidWorldY = ySole + (2 * navelR - 0.02) * 0.5 * H
+  const cy = (L.heroBottom + L.hudBottomTop) * 0.5
+  return {
+    az: 0,
+    el: 0,
+    dist,
+    target: new THREE.Vector3(0, graphicMidWorldY, 0),
+    shiftX: 0,
+    shiftY: 0.5 - (cy / L.h),
+  }
+}
+
+function projectPointsBounds(pts, az, el, dist, target, shiftX, shiftY, w, h) {
+  probeCam.fov = camera ? camera.fov : 24
+  probeCam.aspect = w / h
+  if (Math.abs(shiftX) < 1e-5 && Math.abs(shiftY) < 1e-5) probeCam.clearViewOffset()
+  else probeCam.setViewOffset(w, h, shiftX * w, shiftY * h, w, h)
+  probeCam.updateProjectionMatrix()
+
+  const dir = new THREE.Vector3(
+    Math.sin(az) * Math.cos(el),
+    Math.sin(el),
+    Math.cos(az) * Math.cos(el),
+  )
+  probeCam.position.copy(target).addScaledVector(dir, dist)
+  probeCam.lookAt(target)
+  probeCam.updateMatrixWorld(true)
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+  const tmp = new THREE.Vector3()
+  for (let i = 0; i < pts.length; i++) {
+    tmp.copy(pts[i]).project(probeCam)
+    const px = (tmp.x * 0.5 + 0.5) * w
+    const py = (-tmp.y * 0.5 + 0.5) * h
+    if (px < minX) minX = px
+    if (px > maxX) maxX = px
+    if (py < minY) minY = py
+    if (py > maxY) maxY = py
+  }
+  return { minX, maxX, minY, maxY, spanX: maxX - minX, spanY: maxY - minY, midX: (minX + maxX) * 0.5, midY: (minY + maxY) * 0.5 }
+}
+
+function solveFramingForPoints(pts, azDeg, elDeg, opts) {
+  const L = getStageLayoutRects()
+  const vFov = THREE.MathUtils.degToRad(camera ? camera.fov : 24)
+  const az = THREE.MathUtils.degToRad(azDeg)
+  const el = THREE.MathUtils.degToRad(elDeg)
+
+  const box3 = new THREE.Box3()
+  for (let i = 0; i < pts.length; i++) box3.expandByPoint(pts[i])
+  const target = box3.isEmpty() ? new THREE.Vector3(0, 1.0, 0) : box3.getCenter(new THREE.Vector3())
+  const size3 = box3.isEmpty() ? new THREE.Vector3(0.4, 0.5, 0.3) : box3.getSize(new THREE.Vector3())
+
+  let dist = Math.max(0.50, Math.max(size3.x, size3.y, size3.z) / (2 * Math.tan(vFov * 0.5) * 0.58))
+  let shiftX = 0
+  let shiftY = 0
+  let centerY = opts.centerY
+  let hideHeadForCleanCrop = false
+
+  const crownPt = [new THREE.Vector3(0, yCrown, 0)]
+  const jawPt = [new THREE.Vector3(0, ySole + 0.878 * bodyHeight, 0)]
+  const solePt = [new THREE.Vector3(0, ySole, 0)]
+
+  for (let iter = 0; iter < 5; iter++) {
+    const b = projectPointsBounds(pts, az, el, dist, target, shiftX, shiftY, L.w, L.h)
+    let wantSpan = 1
+    let curSpan = 1
+
+    if (opts.mode === 'single') {
+      const shortSide = Math.min(opts.usableW, opts.usableH)
+      curSpan = Math.max(1, Math.max(b.spanX, b.spanY))
+      wantSpan = shortSide * opts.shortSideRatio
+    } else {
+      curSpan = Math.max(1, b.spanY)
+      wantSpan = opts.usableH * opts.heightRatio
+      const projectedWidthAtWant = b.spanX * (wantSpan / curSpan)
+      const maxW = opts.usableW * (L.isMobile ? 0.86 : 0.88)
+      if (projectedWidthAtWant > maxW) {
+        wantSpan *= maxW / projectedWidthAtWant
+      }
+
+      const scaleFactor = wantSpan / curSpan
+      const cb = projectPointsBounds(crownPt, az, el, dist, target, shiftX, shiftY, L.w, L.h)
+      const jb = projectPointsBounds(jawPt, az, el, dist, target, shiftX, shiftY, L.w, L.h)
+      const sb = projectPointsBounds(solePt, az, el, dist, target, shiftX, shiftY, L.w, L.h)
+      const crownOffsetAboveMid = (b.midY - cb.minY) * scaleFactor
+      const jawOffsetAboveMid = (b.midY - jb.maxY) * scaleFactor
+      const soleOffsetBelowMid = (sb.maxY - b.midY) * scaleFactor
+
+      centerY = opts.centerY
+      hideHeadForCleanCrop = false
+
+      if (opts.touchesHead) {
+        // 头颈相关困扰：将 centerY 适度下移（保持点亮组底缘距底栏 >= 24px），在不压缩 68%–75% 饱满占比的前提下尽量完整纳入半透明颅骨基准
+        const minCenterForCrown = opts.topEdge + 18 + crownOffsetAboveMid
+        const maxCenterForBottom = opts.bottomEdge - 24 - wantSpan * 0.5
+        if (centerY < minCenterForCrown) {
+          centerY = Math.min(maxCenterForBottom, minCenterForCrown)
+        }
+        const maxCrownOff = centerY - (opts.topEdge + 16)
+        if (crownOffsetAboveMid > maxCrownOff && crownOffsetAboveMid > 1) {
+          const minAllowedSpan = opts.usableH * (L.isMobile ? 0.58 : 0.695)
+          wantSpan = Math.max(Math.min(wantSpan, minAllowedSpan), wantSpan * (maxCrownOff / crownOffsetAboveMid))
+        }
+      } else {
+        // 非头颈困扰：检测是否会出现「头顶被裁一半」的脏裁切
+        const estCrownY = centerY - crownOffsetAboveMid
+        const estJawY = centerY - jawOffsetAboveMid
+        if (estCrownY < opts.topEdge + 18 && estJawY > opts.topEdge + 4) {
+          const neededCenter = opts.topEdge + 20 + crownOffsetAboveMid
+          const maxCenterForBottom = opts.bottomEdge - 32 - wantSpan * 0.5
+          if (neededCenter <= maxCenterForBottom) {
+            // 如骨盆前倾等长链：微调下移即可在 71.5% 饱满占比下 100% 完整保留头部（裁掉下方无关小腿踝部）
+            centerY = neededCenter
+          } else {
+            // 如圆肩等近景上躯干特写：自动隐去半透明雕塑面壳，仅留干净颈椎柱出画，彻底杜绝半截头影脏裁切
+            hideHeadForCleanCrop = true
+          }
+        }
+      }
+
+      // 若本困扰包含足底/小腿（minY < 0.08m），优先微调上移 centerY 以留出脚底净空，不牺牲 68%–75% 高度占比
+      if (box3.min.y < 0.09) {
+        const maxCenterForSole = (opts.bottomEdge - 18) - soleOffsetBelowMid
+        const minCenterForTop = opts.topEdge + 24 + wantSpan * 0.5
+        if (centerY > maxCenterForSole) {
+          centerY = Math.max(minCenterForTop, maxCenterForSole)
+        }
+      }
+    }
+
+    dist = Math.max(0.40, dist * (curSpan / Math.max(1, wantSpan)))
+    const bScaled = projectPointsBounds(pts, az, el, dist, target, shiftX, shiftY, L.w, L.h)
+    shiftX -= (opts.centerX - bScaled.midX) / L.w
+    shiftY -= (centerY - bScaled.midY) / L.h
+  }
+
+  return { az, el, dist, target, shiftX, shiftY, hideHeadForCleanCrop }
+}
+
+function applySphericalPose(az, el, dist, target, shiftX, shiftY) {
+  applyCameraViewOffset(shiftX, shiftY)
+  const dir = new THREE.Vector3(
+    Math.sin(az) * Math.cos(el),
+    Math.sin(el),
+    Math.cos(az) * Math.cos(el),
+  )
+  controls.target.copy(target)
+  camera.position.copy(target).addScaledVector(dir, dist)
+  camera.lookAt(target)
+}
+
+function flyToPose(pose, instant = false) {
+  if (!camera || !controls) return
+  controls.minDistance = Math.max(0.30, pose.dist * 0.28)
+  controls.maxDistance = Math.max(5.5, pose.dist * 2.2)
+
+  if (instant || reducedMotion || IS_STILL) {
+    camFlight = null
+    applySphericalPose(pose.az, pose.el, pose.dist, pose.target, pose.shiftX, pose.shiftY)
+    controls.update()
+    renderVitruvianDiagram()
+    requestFrame()
+    return
+  }
+
+  const cur = currentSpherical()
+  const dAz = Math.atan2(Math.sin(pose.az - cur.az), Math.cos(pose.az - cur.az))
+  camFlight = {
+    t: 0,
+    dur: 0.50,
+    fromAz: cur.az,
+    toAz: cur.az + dAz,
+    fromEl: cur.el,
+    toEl: pose.el,
+    fromDist: cur.dist,
+    toDist: pose.dist,
+    fromTgt: cur.target,
+    toTgt: pose.target.clone(),
+    fromShiftX: cur.shiftX,
+    toShiftX: pose.shiftX,
+    fromShiftY: cur.shiftY,
+    toShiftY: pose.shiftY,
+  }
+  requestFrame()
+}
+
+function frameVitruvianDefault(instant = false) {
+  if (!modelReady) return
+  headClippedByCrop = false
+  const pose = computeVitruvianDefaultPose()
+  flyToPose(pose, instant)
+}
+
+// 问题点亮取景：桌面端全部 46 条困扰统一推近至右侧可用区高度 71.5%（68%–75%），全身长链同样饱满且无半截头脏裁切
+function focusProblemCamera(prob, instant = false) {
+  if (!modelReady || !prob) return
+  const cardSet = new Set(prob.muscles)
+  const touchesHead = prob.muscles.some((c) => c.startsWith('1-'))
+  const pts = []
+  for (const b of bucketEntries) {
+    if (cardSet.has(b.card) && b.samplePts?.length) {
+      for (const p of b.samplePts) pts.push(p)
+    }
+  }
+  if (!pts.length) return
+
+  const L = getStageLayoutRects()
+  const az = prob.cam?.az ?? -48
+  const el = prob.cam?.el ?? 3
+
+  const pose = solveFramingForPoints(pts, az, el, {
+    mode: 'problem',
+    touchesHead,
+    usableW: L.usableW,
+    usableH: L.usableH,
+    topEdge: L.usableTop,
+    bottomEdge: L.usableBottom,
+    centerX: L.isMobile ? (L.w * 0.5) : (L.usableLeft + L.usableW * 0.5),
+    centerY: L.usableTop + L.usableH * 0.50,
+    heightRatio: L.isMobile ? 0.650 : 0.715,
+  })
+  const prevClipped = headClippedByCrop
+  headClippedByCrop = Boolean(pose.hideHeadForCleanCrop)
+  if (prevClipped !== headClippedByCrop) {
+    updateBucketTargets(instant)
+  }
+  flyToPose(pose, instant)
+}
+
+function focusPickedCardCamera(cid, instant = false) {
+  if (!modelReady || !cid) return
+  const anc = cardAnchors[cid]
+  const touchesHead = cid.startsWith('1-')
+  const pts = []
+  for (const b of bucketEntries) {
+    if (b.card === cid && b.samplePts?.length) {
+      for (const p of b.samplePts) pts.push(p)
+    }
+  }
+  if (!pts.length) return
+
+  let az = anc?.az ?? -26
+  if (activeProblemId && cid === '5-1') az = -26
+  const el = cid === '4-7' ? 12 : 2.5
+  const L = getStageLayoutRects()
+
+  const pose = solveFramingForPoints(pts, az, el, {
+    mode: 'single',
+    touchesHead,
+    usableW: L.usableW,
+    usableH: L.usableH,
+    topEdge: L.usableTop,
+    bottomEdge: L.usableBottom,
+    centerX: L.isMobile ? (L.w * 0.48) : (L.usableLeft + L.usableW * 0.49),
+    centerY: L.usableTop + L.usableH * 0.50,
+    shortSideRatio: L.isMobile ? 0.54 : 0.55,
+  })
+
+  // 检查单看上躯干近景时是否需要隐去半截雕塑头壳
+  const crownPt = [new THREE.Vector3(0, yCrown, 0)]
+  const jawPt = [new THREE.Vector3(0, ySole + 0.878 * bodyHeight, 0)]
+  const cb = projectPointsBounds(crownPt, pose.az, pose.el, pose.dist, pose.target, pose.shiftX, pose.shiftY, L.w, L.h)
+  const jb = projectPointsBounds(jawPt, pose.az, pose.el, pose.dist, pose.target, pose.shiftX, pose.shiftY, L.w, L.h)
+  const prevClipped = headClippedByCrop
+  headClippedByCrop = !touchesHead && (cb.minY < L.usableTop + 16 && jb.maxY > L.usableTop + 4)
+  if (prevClipped !== headClippedByCrop) {
+    updateBucketTargets(instant)
+  }
+  flyToPose(pose, instant)
+}
+
+// 7 区飞入取景（点分区镜头平滑推近，此时按需流式加载该分区精细网格，省流量模式除外）
+function flyToRegion(regionId, instant = false) {
+  const reg = regionMap[regionId]
+  if (!reg) return
+  activeRegionFocusId = regionId
+  userMovedView = false
+  updateVitruvianVisibility()
+  updateResetViewVisibility()
+  announceSr(`已推近至${reg.zh}分区`)
+
+  if (!modelReady) return
+  startPoseTransition(0.0, instant)
+  const pts = []
+  for (const b of bucketEntries) {
+    if (b.region === regionId && b.card && b.samplePts?.length) {
+      for (const p of b.samplePts) pts.push(p)
+    }
+  }
+  if (!pts.length) return
+  const L = getStageLayoutRects()
+  const pose = solveFramingForPoints(pts, reg.cam?.az ?? -34, reg.cam?.el ?? 3, {
+    mode: 'problem',
+    touchesHead: regionId === 1,
+    usableW: L.usableW,
+    usableH: L.usableH,
+    topEdge: L.usableTop,
+    bottomEdge: L.usableBottom,
+    centerX: L.isMobile ? (L.w * 0.5) : (L.usableLeft + L.usableW * 0.5),
+    centerY: L.usableTop + L.usableH * 0.50,
+    heightRatio: L.isMobile ? 0.62 : 0.68,
+  })
+  headClippedByCrop = Boolean(pose.hideHeadForCleanCrop)
+  updateBucketTargets(instant)
+  flyToPose(pose, instant)
+  scheduleIdleRegionCheck(regionId)
+}
+
+async function streamRegionDetail(regionId) {
+  if (!regionId || !modelReady || isSoftwareGl || window.innerWidth <= 820) return
+  if (isDataSaverEnabled()) return // 省流量模式不自动拉高精度分包
+  if (curPoseT > 0.02 || poseFlight) return
+  if (loadedRegions.has(regionId)) return
+  if (loadingRegions.has(regionId)) return loadingRegions.get(regionId)
+
+  const url = `./${pack.regionModelPattern.replace('{id}', String(regionId))}`
+  const job = gltfLoader.loadAsync(url).then((gltf) => {
+    if (curPoseT > 0.02 || poseFlight) return
+    const byName = new Map()
+    gltf.scene.traverse((o) => {
+      if (o.isMesh) byName.set(o.userData?.name || o.name, o)
+    })
+    for (const b of bucketEntries) {
+      if (b.region !== regionId) continue
+      const hi = byName.get(b.name)
+      if (hi && hi.geometry) {
+        const prevGeo = b.mesh.geometry
+        b.mesh.geometry = hi.geometry
+        b.hiGeoActive = true
+        if (prevGeo !== b.lod0Geo) prevGeo.dispose()
+      }
+    }
+    loadedRegions.add(regionId)
+    requestFrame()
+  }).catch(() => {}).finally(() => {
+    loadingRegions.delete(regionId)
+  })
+
+  loadingRegions.set(regionId, job)
+  return job
+}
+
+function scheduleIdleRegionCheck(preferredRegion = null) {
+  if (isSoftwareGl || window.innerWidth <= 820 || IS_STILL || isDataSaverEnabled()) return
+  if (deferredStreamTimer) clearTimeout(deferredStreamTimer)
+  deferredStreamTimer = setTimeout(() => {
+    deferredStreamTimer = null
+    if (preferredRegion) {
+      streamRegionDetail(preferredRegion)
+      return
+    }
+    if (!modelReady || !camera || !controls) return
+    const dist = camera.position.distanceTo(controls.target)
+    if (dist > 1.75) return
+    const y = controls.target.y
+    let regId = 5
+    if (y >= 1.43) regId = 1
+    else if (y >= 1.24) regId = 2
+    else if (y >= 1.00) regId = 4
+    else if (y >= 0.78) regId = 5
+    else if (y >= 0.45) regId = 6
+    else regId = 7
+    streamRegionDetail(regId)
+  }, 520)
+}
+
+function clearStaggerTimers() {
+  for (const id of staggerTimers) clearTimeout(id)
+  staggerTimers = []
+  staggerQueue = []
+  staggerElapsed = 0
+}
+
+// 判断同组点亮时，近机位侧表层覆盖肌是否需要开启「半透明赤陶解剖天窗（opacity: 0.24）」以完整露出深层点亮肌群
+function shouldOpenNearSideCutawayWindow(b, probCards, focusCard, nearSide) {
+  if (!b.card || b.card === focusCard) return false
+  const onNearSide = b.side === nearSide || (b.side === 'b' && b.layer === 'superficial')
+  if (!onNearSide) return false
+
+  if (b.card === '2-4' && probCards.has('2-3')) return true // 胸大肌开窗露胸小肌（圆肩 P03）
+  if (b.card === '2-5' && probCards.has('2-6')) return true // 三角肌开窗露肩袖
+  if (b.card === '1-4' && b.layer === 'superficial' && probCards.has('1-2')) return true // 上斜方肌开窗露枕下/头夹肌（富贵包 P02 / P01 / R01）
+  if (b.card === '1-3' && b.layer === 'superficial' && probCards.has('1-1')) return true // 胸锁乳突肌开窗露深层颈屈肌（乌龟颈 P01）
+  if (b.card === '2-1' && b.layer === 'superficial' && (probCards.has('2-6') || probCards.has('4-4'))) return true // 中下斜方肌开窗露肩袖/竖脊肌
+  if ((b.card === '4-2' || b.card === '4-3') && (probCards.has('5-1') || probCards.has('4-1') || probCards.has('4-5') || probCards.has('4-6') || probCards.has('4-7'))) {
+    return true // 近侧腹壁开窗露髂腰肌/膈肌/多裂肌/腰方肌/盆底肌，远侧腹壁保持实心赤陶！
+  }
+  if (b.card === '4-4' && (probCards.has('4-5') || probCards.has('4-6'))) return true // 近侧竖脊肌开窗露深层多裂肌/腰方肌（腰酸腰痛 R07 / 脊柱有点歪 P11）
+  if ((b.card === '5-2' || (b.card === '5-3' && b.layer === 'superficial')) && probCards.has('5-4')) return true // 近侧臀肌开窗露梨状肌
+  if (b.card === '7-1' && b.layer === 'superficial' && probCards.has('7-3')) return true // 近侧腓肠肌开窗露胫骨后肌
+  return false
+}
+
+function computeBucketTargetState(b, litSet, focusCard, probCards, azDeg) {
+  const p = pal()
+  const isProb = probCards.size > 0
+  const hasFocus = Boolean(focusCard)
+  const touchesHead = [...probCards].some((c) => c.startsWith('1-')) || Boolean(pickedCardId && pickedCardId.startsWith('1-'))
+  const baseDefault = b.kind === 'bone'
+    ? p.boneDefault
+    : (b.kind === 'statue_face' ? p.statueFace : (b.layer === 'deep' ? p.muscleDeep : p.muscleSup))
+
+  if (b.kind === 'statue_face') {
+    if (isProb || pickedCardId) {
+      if (touchesHead || headClippedByCrop) {
+        return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0 }
+      }
+      return {
+        opacity: stageStyle === 'paper' ? 0.105 : 0.082,
+        tint: p.headGhost || p.ghost,
+        emissive: EMISSIVE_NONE,
+        sculpt: 0.30,
+        ghostRim: stageStyle === 'paper' ? 0.20 : 0.40,
+      }
+    }
+    if (activeRegionFocusId && activeRegionFocusId !== 1 && headClippedByCrop) {
+      return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0 }
+    }
+    if (activeLayer === 'superficial') {
+      return { opacity: 1.0, tint: p.statueFace, emissive: EMISSIVE_NONE, sculpt: p.sculptFace, ghostRim: 0.0 }
+    }
+    if (activeLayer === 'deep') {
+      return { opacity: 0.055, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.24, ghostRim: 0.42 }
+    }
+    return { opacity: 0.04, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.22, ghostRim: 0.35 }
+  }
+
+  if (b.kind === 'bone') {
+    if (isProb || pickedCardId) {
+      if (b.region === 1) {
+        if (b.isCervicalBone) {
+          return { opacity: 1.0, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: p.sculptBone, ghostRim: 0.0 }
+        }
+        if (!touchesHead) {
+          return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0 }
+        }
+        return { opacity: 0.36, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: 0.38, ghostRim: 0.14 }
+      }
+      const probTouchesArm = [...probCards].some((c) => c.startsWith('2-') || c.startsWith('3-')) || (pickedCardId && (pickedCardId.startsWith('2-') || pickedCardId.startsWith('3-')))
+      if (b.region === 3 && !probTouchesArm) {
+        return { opacity: 0.22, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: 0.36, ghostRim: 0.12 }
+      }
+      if (b.isOcc) {
+        // 胸廓肋骨对膈肌（4-1）半透明开窗，骨盆髋骨对盆底肌（4-7）与单看髂腰肌（5-1）半透明开窗，肩胛锁骨对单看胸小肌（2-3）或肩袖（2-6）半透明
+        const activeOrFocus = (cid) => focusCard === cid || (!hasFocus && probCards.has(cid)) || pickedCardId === cid
+        if (b.region === 4 && activeOrFocus('4-1')) {
+          return { opacity: 0.28, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: 0.35, ghostRim: 0.15 }
+        }
+        if (b.region === 5 && activeOrFocus('4-7')) {
+          return { opacity: 0.26, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: 0.35, ghostRim: 0.15 }
+        }
+        if (b.region === 2 && (pickedCardId === '2-3' || pickedCardId === '2-6')) {
+          return { opacity: 0.38, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: 0.38, ghostRim: 0.12 }
+        }
+      }
+      return {
+        opacity: 1.0,
+        tint: p.boneRef,
+        emissive: EMISSIVE_NONE,
+        sculpt: p.sculptBone,
+        ghostRim: 0.0,
+      }
+    }
+    if (b.region === 1 && !b.isCervicalBone && activeLayer === 'superficial') {
+      return { opacity: 0.0, tint: p.boneDefault, emissive: EMISSIVE_NONE, sculpt: p.sculptBone, ghostRim: 0.0 }
+    }
+    return {
+      opacity: activeLayer === 'deep' ? 0.98 : 1.0,
+      tint: p.boneDefault,
+      emissive: EMISSIVE_NONE,
+      sculpt: p.sculptBone,
+      ghostRim: 0.0,
+    }
+  }
+
+  if (isProb) {
+    const inGroup = Boolean(b.card) && probCards.has(b.card)
+    const isYetLit = inGroup && litSet.has(b.card)
+    const isHero = Boolean(b.card) && b.card === focusCard
+
+    if (isHero) {
+      return { opacity: 1.0, tint: p.hiPick, emissive: p.emPick, sculpt: 0.64, ghostRim: 0.0 }
+    }
+
+    if (isYetLit) {
+      const nearSide = azDeg <= 0 ? 'r' : 'l'
+      const focusIsDeepUnderThis =
+        (focusCard === '2-3' && b.card === '2-4') ||
+        (focusCard === '2-6' && (b.card === '2-5' || b.card === '2-1')) ||
+        (focusCard === '1-2' && b.card === '1-4') ||
+        (focusCard === '1-1' && b.card === '1-3') ||
+        (focusCard === '4-5' && (b.card === '4-4' || b.card === '4-2')) ||
+        (focusCard === '4-6' && b.card === '4-4') ||
+        ((focusCard === '5-1' || focusCard === '4-1' || focusCard === '4-6' || focusCard === '4-7') && (b.card === '4-2' || b.card === '4-3')) ||
+        (focusCard === '5-4' && (b.card === '5-2' || b.card === '5-3')) ||
+        (focusCard === '7-3' && b.card === '7-1')
+
+      if (focusIsDeepUnderThis) {
+        return { opacity: 0.10, tint: p.hiDim, emissive: EMISSIVE_NONE, sculpt: 0.30, ghostRim: 0.45 }
+      }
+
+      if (shouldOpenNearSideCutawayWindow(b, probCards, focusCard, nearSide)) {
+        return {
+          opacity: hasFocus ? 0.16 : 0.24,
+          tint: hasFocus ? p.hiDim : p.hiGroup,
+          emissive: hasFocus ? EMISSIVE_NONE : p.emGroup,
+          sculpt: 0.48,
+          ghostRim: 0.35,
+        }
+      }
+
+      return {
+        opacity: 1.0,
+        tint: hasFocus ? p.hiDim : p.hiGroup,
+        emissive: hasFocus ? p.emDim : p.emGroup,
+        sculpt: 0.84,
+        ghostRim: 0.0,
+      }
+    }
+
+    const isHeadRegion = b.region === 1 && !touchesHead
+    const baseGhostOp = stageStyle === 'paper' ? 0.092 : 0.075
+    if (isHeadRegion) {
+      if (!b.card || headClippedByCrop) {
+        return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0 }
+      }
+      return {
+        opacity: b.layer === 'superficial' ? (stageStyle === 'paper' ? 0.068 : 0.064) : 0.0,
+        tint: p.headGhost || p.ghost,
+        emissive: EMISSIVE_NONE,
+        sculpt: 0.24,
+        ghostRim: stageStyle === 'paper' ? 0.18 : 0.36,
+      }
+    }
+    return {
+      opacity: b.layer === 'superficial' ? baseGhostOp : 0.022,
+      tint: p.ghost,
+      emissive: EMISSIVE_NONE,
+      sculpt: 0.26,
+      ghostRim: stageStyle === 'paper' ? 0.30 : (b.layer === 'superficial' ? 0.65 : 0.18),
+    }
+  }
+
+  if (pickedCardId) {
+    if (b.card === pickedCardId) {
+      return { opacity: 1.0, tint: p.hiPick, emissive: p.emPick, sculpt: 0.64, ghostRim: 0.0 }
+    }
+    if (b.region === 1 && !touchesHead && (!b.card || headClippedByCrop)) {
+      return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0 }
+    }
+    const pickedIsDeep = bucketEntries.some((x) => x.card === pickedCardId && x.layer === 'deep')
+    if (pickedIsDeep) {
+      const blocksDeepTarget =
+        b.layer === 'superficial' ||
+        ((pickedCardId === '5-1' || pickedCardId === '4-1' || pickedCardId === '4-5' || pickedCardId === '4-6' || pickedCardId === '4-7') && (b.card === '4-2' || b.card === '4-3' || b.card === '4-4'))
+      if (blocksDeepTarget) {
+        return { opacity: 0.07, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.25, ghostRim: 0.70 }
+      }
+      return { opacity: 0.32, tint: p.ghost.clone().lerp(p.muscleDeep, 0.35), emissive: EMISSIVE_NONE, sculpt: 0.52, ghostRim: 0.22 }
+    }
+    return { opacity: 0.22, tint: p.ghost.clone().lerp(p.muscleSup, 0.28), emissive: EMISSIVE_NONE, sculpt: 0.48, ghostRim: 0.28 }
+  }
+
+  if (b.card && b.card === hoveredCardId) {
+    return { opacity: 1.0, tint: p.hiPick, emissive: p.emPick, sculpt: 0.72, ghostRim: 0.0 }
+  }
+  if (activeLayer === 'superficial') {
+    if (b.region === 1 && !b.card && headClippedByCrop) {
+      return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0 }
+    }
+    return { opacity: 1.0, tint: baseDefault, emissive: EMISSIVE_NONE, sculpt: p.sculptMuscle, ghostRim: 0.0 }
+  }
+  if (activeLayer === 'deep') {
+    if (b.layer === 'superficial') {
+      return { opacity: 0.075, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.25, ghostRim: 0.70 }
+    }
+    return { opacity: 1.0, tint: baseDefault, emissive: EMISSIVE_NONE, sculpt: p.sculptMuscle, ghostRim: 0.0 }
+  }
+  return {
+    opacity: b.layer === 'superficial' ? 0.05 : 0.015,
+    tint: p.ghost,
+    emissive: EMISSIVE_NONE,
+    sculpt: 0.22,
+    ghostRim: stageStyle === 'paper' ? 0.3 : (b.layer === 'superficial' ? 0.75 : 0.15),
+  }
+}
+
+let litCardsInProblem = new Set()
+
+function updateBucketTargets(instant = false) {
+  if (!modelReady) return
+  const probCards = activeProblemId
+    ? new Set(problemMap[activeProblemId]?.muscles || [])
+    : new Set()
+  const focusCard = hoveredCardId || pickedCardId || null
+  const azDeg = activeProblemId && !userMovedView
+    ? (problemMap[activeProblemId]?.cam?.az ?? currentAzimuthDeg())
+    : currentAzimuthDeg()
+
+  for (const b of bucketEntries) {
+    const tgt = computeBucketTargetState(b, litCardsInProblem, focusCard, probCards, azDeg)
+    b.tgtOpacity = tgt.opacity
+    b.tgtTint.copy(tgt.tint)
+    b.tgtEmissive.copy(tgt.emissive)
+    b.tgtSculpt = tgt.sculpt
+    b.tgtGhostRim = tgt.ghostRim
+
+    if (instant || reducedMotion || IS_STILL) {
+      b.curOpacity = b.tgtOpacity
+      b.curTint.copy(b.tgtTint)
+      b.curEmissive.copy(b.tgtEmissive)
+      b.curSculpt = b.tgtSculpt
+      b.curGhostRim = b.tgtGhostRim
+      b.fromOpacity = b.tgtOpacity
+      b.fromTint.copy(b.tgtTint)
+      b.fromEmissive.copy(b.tgtEmissive)
+      b.fromSculpt = b.tgtSculpt
+      b.fromGhostRim = b.tgtGhostRim
+      b.animElapsed = 1
+      commitBucketMaterial(b)
+    } else {
+      b.fromOpacity = b.curOpacity
+      b.fromTint.copy(b.curTint)
+      b.fromEmissive.copy(b.curEmissive)
+      b.fromSculpt = b.curSculpt
+      b.fromGhostRim = b.curGhostRim
+      b.animDur = b.tgtEmissive.r > b.fromEmissive.r ? 0.20 : 0.16
+      b.animGrow = b.tgtEmissive.r > b.fromEmissive.r
+      b.animElapsed = 0
+    }
+  }
+  requestFrame()
+}
+
+function commitBucketMaterial(b) {
+  const op = b.curOpacity
+  const isTrans = op < 0.985
+  const vis = op > 0.008
+
+  const targetMat = isTrans ? b.matTrans : b.matOpaque
+  if (b.mesh.material !== targetMat) {
+    b.mesh.material = targetMat
+  }
+  b.matTrans.opacity = op
+  b.uniforms.uTint.value.copy(b.curTint)
+  b.uniforms.uEmissive.value.copy(b.curEmissive)
+  b.uniforms.uSculpt.value = b.curSculpt
+  b.uniforms.uGhostRim.value = b.curGhostRim
+
+  b.mesh.visible = vis
+  b.mesh.renderOrder = !isTrans ? 1 : (b.kind === 'bone' ? 2 : (b.layer === 'deep' ? 3 : 4))
+}
+
+function pickFacingAnchorPoint(cid, azOverride = null) {
+  const anc = cardAnchors[cid]
+  if (!anc) return null
+  const ptL = anc.l ? new THREE.Vector3(anc.l[0], anc.l[1], anc.l[2]) : null
+  const ptR = anc.r ? new THREE.Vector3(anc.r[0], anc.r[1], anc.r[2]) : null
+  if (ptL && !ptR) return ptL
+  if (ptR && !ptL) return ptR
+  if (!ptL && !ptR) return null
+
+  if (azOverride !== null) {
+    return azOverride <= 0 ? ptR : ptL
+  }
+  if (!camera) return ptR
+  return camera.position.distanceToSquared(ptR) <= camera.position.distanceToSquared(ptL) ? ptR : ptL
+}
+
+function updateCalloutOverlay() {
+  const layer = $('callout-layer')
+  const targetCid = hoveredCardId || pickedCardId
+  if (!modelReady || !camera || !targetCid || !muscleMap[targetCid]) {
+    layer.dataset.show = 'false'
+    return
+  }
+
+  const worldPt = pickFacingAnchorPoint(targetCid)
+  if (!worldPt) {
+    layer.dataset.show = 'false'
+    return
+  }
+
+  const shell = $('stage-shell')
+  const sw = shell.clientWidth
+  const sh = shell.clientHeight
+  const proj = worldPt.clone().project(camera)
+  if (proj.z > 1 || proj.z < -1) {
+    layer.dataset.show = 'false'
+    return
+  }
+
+  const ax = (proj.x * 0.5 + 0.5) * sw
+  const ay = (-proj.y * 0.5 + 0.5) * sh
+
+  const m = muscleMap[targetCid]
+  const { label, extraNote } = parseMuscleDisplay(m)
+  $('callout-name').textContent = label
+  $('callout-sub').textContent = extraNote || ''
+
+  const pill = $('callout-pill')
+  const isMobile = sw <= 820
+  const pillW = Math.min(isMobile ? 196 : 256, Math.max(148, label.length * (isMobile ? 12.2 : 13.8) + 26))
+  const pillH = extraNote ? (isMobile ? 44 : 50) : (isMobile ? 30 : 34)
+
+  const L = getStageLayoutRects()
+  const safeLeft = isMobile ? 14 : (L.panelRight + 16)
+  const safeRight = sw - 16
+  const safeTop = isMobile ? 16 : 22
+  const safeBottom = isMobile ? Math.max(120, L.usableBottom - 6) : Math.max(120, L.usableBottom - 10)
+
+  const goRight = (ax + 56 + pillW <= safeRight) || (ax - 56 - pillW < safeLeft)
+  const dir = goRight ? 1 : -1
+
+  const elbowX = THREE.MathUtils.clamp(ax + dir * (isMobile ? 26 : 38), safeLeft + 8, safeRight - 8)
+  const elbowY = THREE.MathUtils.clamp(ay - (isMobile ? 22 : 28), safeTop + pillH * 0.5, safeBottom - pillH * 0.5)
+  const endX = THREE.MathUtils.clamp(elbowX + dir * (isMobile ? 16 : 26), safeLeft + 10, safeRight - 10)
+
+  let pillLeft = dir > 0 ? endX + 4 : endX - pillW - 4
+  pillLeft = THREE.MathUtils.clamp(pillLeft, safeLeft, safeRight - pillW)
+  const pillTop = THREE.MathUtils.clamp(elbowY - pillH * 0.5, safeTop, safeBottom - pillH)
+
+  const lineEndX = dir > 0 ? pillLeft : pillLeft + pillW
+  const lineEndY = pillTop + pillH * 0.5
+
+  $('callout-dot').setAttribute('cx', ax.toFixed(1))
+  $('callout-dot').setAttribute('cy', ay.toFixed(1))
+  $('callout-dot-halo').setAttribute('cx', ax.toFixed(1))
+  $('callout-dot-halo').setAttribute('cy', ay.toFixed(1))
+  $('callout-line').setAttribute(
+    'points',
+    `${ax.toFixed(1)},${ay.toFixed(1)} ${elbowX.toFixed(1)},${lineEndY.toFixed(1)} ${lineEndX.toFixed(1)},${lineEndY.toFixed(1)}`,
+  )
+
+  pill.style.transform = `translate3d(${Math.round(pillLeft)}px, ${Math.round(pillTop)}px, 0)`
+  layer.dataset.show = 'true'
+}
+
+// ---------- 按需渲染循环 ----------
+let rafId = 0
+let lastRafTs = 0
+
+function requestFrame() {
+  if (manualClock || !inViewport || rafId) return
+  lastRafTs = performance.now()
+  rafId = requestAnimationFrame(onRaf)
+}
+
+function onRaf(now) {
+  rafId = 0
+  const dt = Math.min(1.0, Math.max(0.001, (now - lastRafTs) / 1000))
+  lastRafTs = now
+  const keepAlive = stepSimulation(dt)
+  if (keepAlive && !manualClock && inViewport) {
+    rafId = requestAnimationFrame(onRaf)
+  }
+}
+
+function stepSimulation(dtSec) {
+  if (!renderer || !scene || !camera) return false
+  let active = false
+
+  if (Math.abs(mobileSpinVel) > 0.00015) {
+    rotateAzimuthBy(mobileSpinVel)
+    mobileSpinVel *= Math.pow(0.88, dtSec * 60)
+    active = true
+  } else {
+    mobileSpinVel = 0
+  }
+
+  if (poseFlight) {
+    poseFlight.t += dtSec
+    const p = Math.min(1, poseFlight.t / poseFlight.dur)
+    const e = easeOut(p)
+    applyPoseMorph(poseFlight.fromT + (poseFlight.toT - poseFlight.fromT) * e)
+    if (p >= 1) poseFlight = null
+    else active = true
+  }
+
+  if (camFlight) {
+    camFlight.t += dtSec
+    const p = Math.min(1, camFlight.t / camFlight.dur)
+    const e = easeOut(p)
+    const az = camFlight.fromAz + (camFlight.toAz - camFlight.fromAz) * e
+    const el = camFlight.fromEl + (camFlight.toEl - camFlight.fromEl) * e
+    const dist = camFlight.fromDist + (camFlight.toDist - camFlight.fromDist) * e
+    const tgt = camFlight.fromTgt.clone().lerp(camFlight.toTgt, e)
+    const sx = camFlight.fromShiftX + (camFlight.toShiftX - camFlight.fromShiftX) * e
+    const sy = camFlight.fromShiftY + (camFlight.toShiftY - camFlight.fromShiftY) * e
+    applySphericalPose(az, el, dist, tgt, sx, sy)
+    if (!activeProblemId && !pickedCardId && !userMovedView && activeRegionFocusId === null) {
+      renderVitruvianDiagram()
+    }
+    if (p >= 1) camFlight = null
+    else active = true
+  } else if (controls.enabled) {
+    const beforePos = camera.position.clone()
+    controls.update()
+    if (beforePos.distanceToSquared(camera.position) > 1e-9) active = true
+  }
+
+  if (staggerQueue.length > 0) {
+    staggerElapsed += dtSec
+    let firedAny = false
+    const ul = $('ap-muscles')
+    for (const item of staggerQueue) {
+      if (!item.fired && staggerElapsed >= item.atSec) {
+        item.fired = true
+        if (activeProblemId === item.pid) {
+          litCardsInProblem.add(item.mid)
+          const rowBtn = ul?.querySelector(`button[data-mid="${item.mid}"]`)
+          if (rowBtn) {
+            rowBtn.dataset.lit = 'true'
+            rowBtn.dataset.flash = 'true'
+            setTimeout(() => { if (rowBtn) rowBtn.dataset.flash = 'false' }, 220)
+          }
+          firedAny = true
+        }
+      }
+    }
+    if (firedAny) updateBucketTargets(false)
+    if (staggerQueue.some((x) => !x.fired)) active = true
+    else staggerQueue = []
+  }
+
+  for (const b of bucketEntries) {
+    if (b.animElapsed >= 1) continue
+    const dur = b.animDur || 0.16
+    b.animElapsed = Math.min(1, b.animElapsed + dtSec / dur)
+    const k = b.animGrow ? easeOut(b.animElapsed) : easeStandard(b.animElapsed)
+
+    b.curOpacity = b.fromOpacity + (b.tgtOpacity - b.fromOpacity) * k
+    b.curTint.copy(b.fromTint).lerp(b.tgtTint, k)
+    b.curEmissive.copy(b.fromEmissive).lerp(b.tgtEmissive, k)
+    b.curSculpt = b.fromSculpt + (b.tgtSculpt - b.fromSculpt) * k
+    b.curGhostRim = b.fromGhostRim + (b.tgtGhostRim - b.fromGhostRim) * k
+    commitBucketMaterial(b)
+    if (b.animElapsed < 1) active = true
+  }
+
+  renderer.render(scene, camera)
+  updateCalloutOverlay()
+  return active
+}
+
+// ---------- 射线拾取（在深层肌模式下优先拾取深层结构） ----------
+const raycaster = new THREE.Raycaster()
+const ndc = new THREE.Vector2()
+
+function pickBucketAt(clientX, clientY) {
+  if (!modelReady) return null
+  const canvas = $('gl-canvas')
+  const rect = canvas.getBoundingClientRect()
+  ndc.set(
+    ((clientX - rect.left) / rect.width) * 2 - 1,
+    -((clientY - rect.top) / rect.height) * 2 + 1,
+  )
+  raycaster.setFromCamera(ndc, camera)
+
+  const targets = []
+  for (const b of bucketEntries) {
+    if (!b.card || !b.mesh.visible || b.curOpacity < 0.20) continue
+    targets.push(b.mesh)
+  }
+  const hits = raycaster.intersectObjects(targets, false)
+  if (!hits.length) return null
+  return bucketByMesh.get(hits[0].object) || null
+}
+
+function handleCanvasHover(clientX, clientY) {
+  const hit = pickBucketAt(clientX, clientY)
+  $('gl-canvas').style.cursor = hit ? 'pointer' : 'grab'
+  setHoveredCard(hit ? hit.card : null)
+}
+
+function handleCanvasTap(clientX, clientY) {
+  const hit = pickBucketAt(clientX, clientY)
+  if (hit && hit.card) {
+    if (pickedCardId === hit.card) closePickedDetail(false)
+    else selectSingleMuscle(hit.card, false)
+  } else if (pickedCardId) {
+    closePickedDetail(false)
+  }
+}
+
+function setHoveredCard(cid) {
+  if (cid && performance.now() < suppressHoverUntil) return
+  if (hoveredCardId === cid) return
+  hoveredCardId = cid
+  for (const btn of $('ap-muscles').querySelectorAll('button')) {
+    btn.dataset.hover = String(btn.dataset.mid === cid)
+  }
+  if (modelReady) {
+    updateBucketTargets(false)
+    updateCalloutOverlay()
+  }
+}
+
+function syncUrlState() {
+  if (IS_STILL) return
+  const u = new URL(location.href)
+  if (activeProblemId) u.searchParams.set('p', activeProblemId)
+  else { u.searchParams.delete('p'); u.searchParams.delete('problem') }
+  if (pickedCardId) u.searchParams.set('m', pickedCardId)
+  else { u.searchParams.delete('m'); u.searchParams.delete('card') }
+  if (document.documentElement.classList.contains('theme-dark')) u.searchParams.set('theme', 'dark')
+  else u.searchParams.delete('theme')
+  history.replaceState(null, '', u)
+}
+
+// ---------- 46 困扰 + 7 分区 + 34 肌群卡完整导航与键盘无障碍 ----------
+function renderHotAndAllChips() {
+  const hotWrap = $('hot-row')
+  const hotList = HOT_IDS.map((id) => problemMap[id]).filter(Boolean)
+
+  const hotBtns = hotList.map((p) => makeProblemChip(p))
+  const moreBtn = document.createElement('button')
+  moreBtn.type = 'button'
+  moreBtn.className = 'more-chip'
+  moreBtn.id = 'more-toggle'
+  moreBtn.setAttribute('aria-expanded', String(drawerOpen))
+  moreBtn.setAttribute('aria-controls', 'drawer-shell')
+  moreBtn.innerHTML = `<span>全部 46 个问题</span><span class="more-caret" aria-hidden="true">▸</span>`
+  moreBtn.addEventListener('click', () => setDrawerOpen(!drawerOpen))
+  hotWrap.replaceChildren(...hotBtns, moreBtn)
+
+  renderCategoryTabs()
+  renderRegionChips()
+  renderDrawerChips()
+  renderFallbackRegions()
+}
+
+function makeProblemChip(p) {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'p-chip'
+  btn.dataset.pid = p.id
+  btn.setAttribute('aria-pressed', String(p.id === activeProblemId))
+  btn.textContent = shortProblemTitle(p)
+  btn.addEventListener('click', () => {
+    if (activeProblemId === p.id) resetToFullBody(false)
+    else selectProblem(p.id, false)
+  })
+  return btn
+}
+
+function makeMuscleChip(m) {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'm-chip'
+  btn.dataset.mid = m.id
+  btn.setAttribute('aria-pressed', String(m.id === pickedCardId && !activeProblemId))
+  const { compactShort } = parseMuscleDisplay(m)
+  const tag = document.createElement('span')
+  tag.className = 'm-chip-tag'
+  tag.textContent = m.id
+  const txt = document.createElement('span')
+  txt.textContent = `${m.common.zh} · ${compactShort}`
+  btn.append(tag, txt)
+  btn.addEventListener('click', () => {
+    activeProblemId = null
+    litCardsInProblem = new Set()
+    syncSelectedProblemChipStates()
+    if (drawerOpen && window.innerWidth <= 820) setDrawerOpen(false)
+    selectSingleMuscle(m.id, false)
+  })
+  return btn
+}
+
+function renderCategoryTabs() {
+  const counts = {}
+  for (const p of pack.problems) counts[p.category] = (counts[p.category] || 0) + 1
+  const tabs = [
+    { key: '体态', label: `体态（${counts['体态'] || 0}）` },
+    { key: '功能', label: `功能（${counts['功能'] || 0}）` },
+    { key: '康复', label: `康复（${counts['康复'] || 0}）` },
+    { key: '按部位', label: `按部位（${pack.muscles.length}）` },
+  ]
+  const tabWrap = $('cat-tabs')
+  const btns = tabs.map((t, idx) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.setAttribute('role', 'tab')
+    b.dataset.cat = t.key
+    const selected = !searchQuery.trim() && activeCat === t.key
+    b.setAttribute('aria-selected', String(selected))
+    b.tabIndex = selected ? 0 : -1
+    b.textContent = t.label
+    b.addEventListener('click', () => {
+      activeCat = t.key
+      searchQuery = ''
+      $('problem-search').value = ''
+      $('clear-search').hidden = true
+      renderCategoryTabs()
+      renderRegionChips()
+      renderDrawerChips()
+    })
+    b.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+      e.preventDefault()
+      const nextIdx = (idx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length
+      activeCat = tabs[nextIdx].key
+      searchQuery = ''
+      $('problem-search').value = ''
+      $('clear-search').hidden = true
+      renderCategoryTabs()
+      renderRegionChips()
+      renderDrawerChips()
+      tabWrap.querySelectorAll('button')[nextIdx]?.focus()
+    })
+    return b
+  })
+  tabWrap.replaceChildren(...btns)
+}
+
+function renderRegionChips() {
+  const wrap = $('region-chips')
+  const show = !searchQuery.trim() && activeCat === '按部位'
+  wrap.hidden = !show
+  if (!show) return
+
+  const items = [{ id: 0, zh: '全部 7 区' }, ...pack.regions]
+  wrap.replaceChildren(
+    ...items.map((r) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'r-chip'
+      b.dataset.rid = String(r.id)
+      b.setAttribute('aria-pressed', String(activeBrowseRegion === r.id))
+      b.textContent = r.zh
+      b.addEventListener('click', () => {
+        activeBrowseRegion = r.id
+        renderRegionChips()
+        renderDrawerChips()
+        if (r.id > 0) {
+          activeProblemId = null
+          pickedCardId = null
+          litCardsInProblem = new Set()
+          document.body.classList.remove('has-active-problem', 'has-picked-card')
+          $('active-box').dataset.open = 'false'
+          setInertState($('active-box'), true)
+          syncSelectedProblemChipStates()
+          flyToRegion(r.id, false)
+        }
+      })
+      return b
+    }),
+  )
+}
+
+function renderFallbackRegions() {
+  const wrap = $('fb-regions')
+  if (!wrap || !pack) return
+  wrap.replaceChildren(
+    ...pack.regions.map((r) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'r-chip'
+      b.textContent = r.zh
+      b.addEventListener('click', () => {
+        activeCat = '按部位'
+        activeBrowseRegion = r.id
+        searchQuery = ''
+        $('problem-search').value = ''
+        $('clear-search').hidden = true
+        setDrawerOpen(true)
+        renderCategoryTabs()
+        renderRegionChips()
+        renderDrawerChips()
+      })
+      return b
+    }),
+  )
+}
+
+function getFilteredDrawerItems() {
+  const q = searchQuery.trim().toLowerCase()
+  if (q) {
+    const matchedProbs = pack.problems.filter((p) =>
+      p.title.zh.toLowerCase().includes(q) ||
+      p.formal.zh.toLowerCase().includes(q) ||
+      p.id.toLowerCase().includes(q) ||
+      (p.aliases || []).some((a) => a.toLowerCase().includes(q)),
+    )
+    const matchedMuscles = pack.muscles.filter((m) =>
+      m.common.zh.toLowerCase().includes(q) ||
+      m.name.zh.toLowerCase().includes(q) ||
+      m.id.toLowerCase().includes(q) ||
+      (m.aliases || []).some((a) => a.toLowerCase().includes(q)),
+    )
+    return { mode: 'search', problems: matchedProbs, muscles: matchedMuscles }
+  }
+  if (activeCat === '按部位') {
+    const list = activeBrowseRegion > 0
+      ? pack.muscles.filter((m) => m.region === activeBrowseRegion)
+      : pack.muscles
+    return { mode: 'muscles', problems: [], muscles: list }
+  }
+  return {
+    mode: 'problems',
+    problems: pack.problems.filter((p) => p.category === activeCat),
+    muscles: [],
+  }
+}
+
+function renderDrawerChips() {
+  const wrap = $('all-chips')
+  const { problems: pList, muscles: mList } = getFilteredDrawerItems()
+  const nodes = [
+    ...pList.map((p) => makeProblemChip(p)),
+    ...mList.map((m) => makeMuscleChip(m)),
+  ]
+  if (!nodes.length) {
+    const empty = document.createElement('span')
+    empty.className = 'search-empty'
+    empty.textContent = '未找到匹配项，可换个通俗说法或部位试试'
+    wrap.replaceChildren(empty)
+    return
+  }
+  wrap.replaceChildren(...nodes)
+}
+
+function syncSelectedProblemChipStates() {
+  for (const el of document.querySelectorAll('.p-chip')) {
+    el.setAttribute('aria-pressed', String(el.dataset.pid === activeProblemId))
+  }
+  for (const el of document.querySelectorAll('.m-chip')) {
+    el.setAttribute('aria-pressed', String(el.dataset.mid === pickedCardId && !activeProblemId))
+  }
+}
+
+function setDrawerOpen(open) {
+  drawerOpen = open
+  const shell = $('drawer-shell')
+  shell.dataset.open = String(open)
+  setInertState(shell, !open)
+  const toggle = $('more-toggle')
+  if (toggle) toggle.setAttribute('aria-expanded', String(open))
+  const navBtn = $('focus-filter-btn')
+  if (navBtn) navBtn.setAttribute('aria-expanded', String(open))
+}
+
+function setMobileSheetMode(mode, adjustCam = true) {
+  sheetMode = mode
+  $('active-box').dataset.sheet = mode
+  const grabber = $('sheet-grabber')
+  if (grabber) grabber.setAttribute('aria-expanded', String(mode === 'expanded'))
+  if (adjustCam && modelReady && window.innerWidth <= 820 && !userMovedView) {
+    if (pickedCardId) focusPickedCardCamera(pickedCardId, false)
+    else if (activeProblemId) focusProblemCamera(problemMap[activeProblemId], false)
+  }
+}
+
+function selectProblem(pid, instant = false) {
+  const prob = problemMap[pid]
+  if (!prob) return
+  clearStaggerTimers()
+  userMovedView = false
+  activeRegionFocusId = null
+  activeProblemId = pid
+  pickedCardId = null
+  hoveredCardId = null
+  if (drawerOpen) setDrawerOpen(false)
+
+  document.body.classList.add('has-active-problem')
+  document.body.classList.remove('has-picked-card')
+  $('hud-bottom').dataset.hidden = 'true'
+  setInertState($('hud-bottom'), true)
+  $('picked-detail-shell').dataset.open = 'false'
+  setInertState($('picked-detail-shell'), true)
+  $('pd-close').textContent = '收起单看'
+  document.querySelector('.ap-head').hidden = false
+  $('ap-caption').hidden = false
+  $('ap-actions').hidden = false
+  updateVitruvianVisibility()
+  setMobileSheetMode('peek', false)
+  syncSelectedProblemChipStates()
+
+  const titles = prob.title.zh.split(/[、，]/).slice(0, 2).join('、')
+  $('ap-kicker').textContent = `${prob.category}问题 · 证据等级 ${prob.evidence}`
+  $('ap-title').textContent = titles
+  $('ap-caption').textContent = `这 ${prob.muscles.length} 处和它有关，点一处单独看：`
+  $('ap-link').href = prob.link
+  $('ap-link').innerHTML = `看这一条的自查和练法 <span aria-hidden="true">→</span>`
+
+  const ul = $('ap-muscles')
+  const startAllLit = instant || reducedMotion || IS_STILL
+  litCardsInProblem = startAllLit ? new Set(prob.muscles) : new Set()
+
+  ul.replaceChildren(
+    ...prob.muscles.map((mid) => {
+      const m = muscleMap[mid]
+      const { label, compactShort } = parseMuscleDisplay(m)
+      const li = document.createElement('li')
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.dataset.mid = mid
+      btn.dataset.lit = String(startAllLit)
+      btn.dataset.hover = 'false'
+      btn.setAttribute('aria-pressed', 'false')
+      btn.innerHTML = `<span class="ap-m-label"></span><span class="ap-m-short"></span>`
+      btn.querySelector('.ap-m-label').textContent = label
+      btn.querySelector('.ap-m-short').textContent = compactShort
+      btn.addEventListener('mouseenter', () => setHoveredCard(mid))
+      btn.addEventListener('mouseleave', () => setHoveredCard(null))
+      btn.addEventListener('focus', () => setHoveredCard(mid))
+      btn.addEventListener('blur', () => setHoveredCard(null))
+      btn.addEventListener('click', () => {
+        if (pickedCardId === mid) closePickedDetail(false)
+        else selectSingleMuscle(mid, false)
+      })
+      li.appendChild(btn)
+      return li
+    }),
+  )
+
+  $('active-box').dataset.open = 'true'
+  setInertState($('active-box'), false)
+  syncUrlState()
+  announceSr(`已选困扰：${titles}，点亮 ${prob.muscles.length} 处关联结构`)
+
+  if (!modelReady && document.body.dataset.mode !== 'fallback' && !IS_STILL) {
+    const hint = $('load-hint')
+    hint.textContent = '正在加载三维模型，可先看关联部位或进入条目'
+    hint.dataset.show = 'true'
+    return
+  }
+
+  if (modelReady) {
+    startPoseTransition(0.0, instant)
+    focusProblemCamera(prob, instant)
+    updateBucketTargets(instant)
+  }
+
+  if (!startAllLit) {
+    if (manualClock) {
+      staggerElapsed = 0
+      staggerQueue = prob.muscles.map((mid, idx) => ({
+        pid,
+        mid,
+        atSec: 0.12 + idx * 0.11,
+        fired: false,
+      }))
+    } else {
+      prob.muscles.forEach((mid, idx) => {
+        const tId = setTimeout(() => {
+          if (activeProblemId !== pid) return
+          litCardsInProblem.add(mid)
+          const rowBtn = ul.querySelector(`button[data-mid="${mid}"]`)
+          if (rowBtn) {
+            rowBtn.dataset.lit = 'true'
+            rowBtn.dataset.flash = 'true'
+            setTimeout(() => { if (rowBtn) rowBtn.dataset.flash = 'false' }, 220)
+          }
+          if (modelReady) updateBucketTargets(false)
+        }, 120 + idx * 110)
+        staggerTimers.push(tId)
+      })
+    }
+  }
+}
+
+function selectSingleMuscle(mid, instant = false) {
+  const m = muscleMap[mid]
+  if (!m) return
+  if (activeProblemId && problemMap[activeProblemId]) {
+    clearStaggerTimers()
+    litCardsInProblem = new Set(problemMap[activeProblemId].muscles)
+    for (const b of $('ap-muscles').querySelectorAll('button')) b.dataset.lit = 'true'
+  }
+
+  userMovedView = false
+  activeRegionFocusId = null
+  pickedCardId = mid
+  hoveredCardId = null
+  suppressHoverUntil = performance.now() + 260
+  document.body.classList.add('has-picked-card')
+  updateVitruvianVisibility()
+  syncSelectedProblemChipStates()
+
+  const reg = regionMap[m.region]
+  const { label, extraNote } = parseMuscleDisplay(m)
+
+  if (activeProblemId) {
+    document.querySelector('.ap-head').hidden = false
+    $('ap-caption').hidden = false
+    $('pd-close').textContent = '收起单看'
+    $('ap-caption').textContent = '正在单看所选部位，再点或按 Esc 可回到全部点亮：'
+    for (const b of $('ap-muscles').querySelectorAll('button')) {
+      b.setAttribute('aria-pressed', String(b.dataset.mid === mid))
+      b.dataset.hover = 'false'
+    }
+  } else {
+    $('hud-bottom').dataset.hidden = 'true'
+    setInertState($('hud-bottom'), true)
+    document.querySelector('.ap-head').hidden = true
+    $('ap-caption').hidden = true
+    $('pd-close').textContent = '回到全身'
+    $('ap-muscles').replaceChildren()
+    $('ap-actions').hidden = true
+    $('active-box').dataset.open = 'true'
+    setInertState($('active-box'), false)
+  }
+
+  if (window.innerWidth <= 820) {
+    setMobileSheetMode('expanded', false)
+  }
+
+  $('pd-kicker').textContent = `${reg ? reg.zh : '部位'} · 肌群卡 ${m.id}`
+  $('pd-name').textContent = label
+  $('pd-note').textContent = extraNote || ''
+  $('pd-link').href = m.link
+
+  const otherProbs = m.problems.filter((pid) => pid !== activeProblemId)
+  const probsWrap = $('pd-probs')
+  if (otherProbs.length === 0) {
+    $('pd-prob-label').textContent = m.problems.length ? '关联问题：' : '说明：'
+    const span = document.createElement('span')
+    span.className = 'mc-empty'
+    span.textContent = m.problems.length ? '当前正处于它关联的这个问题中。' : '目前暂未单列关联问题，可直接看这块肌肉的详细介绍。'
+    probsWrap.replaceChildren(span)
+  } else {
+    $('pd-prob-label').textContent = activeProblemId ? '也和这些问题有关：' : '出现在这些问题里：'
+    probsWrap.replaceChildren(
+      ...otherProbs.map((pid) => {
+        const p = problemMap[pid]
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'mc-prob-chip'
+        btn.textContent = p ? shortProblemTitle(p) : pid
+        btn.addEventListener('click', () => selectProblem(pid, false))
+        return btn
+      }),
+    )
+  }
+
+  $('picked-detail-shell').dataset.open = 'true'
+  setInertState($('picked-detail-shell'), false)
+  syncUrlState()
+  announceSr(`正在单看肌群：${label}`)
+
+  if (modelReady) {
+    startPoseTransition(0.0, instant)
+    focusPickedCardCamera(mid, instant)
+    updateBucketTargets(instant)
+    scheduleIdleRegionCheck(m.region)
+  }
+}
+
+function closePickedDetail(instant = false) {
+  if (!pickedCardId) return
+  pickedCardId = null
+  hoveredCardId = null
+  document.body.classList.remove('has-picked-card')
+  $('picked-detail-shell').dataset.open = 'false'
+  setInertState($('picked-detail-shell'), true)
+  syncSelectedProblemChipStates()
+
+  if (!activeProblemId) {
+    resetToFullBody(instant)
+    return
+  }
+
+  const prob = problemMap[activeProblemId]
+  $('ap-caption').textContent = `这 ${prob.muscles.length} 处和它有关，点一处单独看：`
+  for (const b of $('ap-muscles').querySelectorAll('button')) {
+    b.setAttribute('aria-pressed', 'false')
+    b.dataset.hover = 'false'
+  }
+  if (window.innerWidth <= 820) {
+    setMobileSheetMode('peek', false)
+  }
+  syncUrlState()
+  announceSr(`已回到困扰：${shortProblemTitle(prob)}全部点亮视图`)
+
+  if (modelReady) {
+    startPoseTransition(0.0, instant)
+    focusProblemCamera(prob, instant)
+    updateBucketTargets(instant)
+  }
+}
+
+function resetToFullBody(instant = false) {
+  clearStaggerTimers()
+  activeProblemId = null
+  pickedCardId = null
+  hoveredCardId = null
+  activeRegionFocusId = null
+  headClippedByCrop = false
+  litCardsInProblem = new Set()
+  userMovedView = false
+  document.body.classList.remove('has-active-problem', 'has-picked-card')
+  $('active-box').dataset.open = 'false'
+  setInertState($('active-box'), true)
+  document.querySelector('.ap-head').hidden = false
+  $('ap-caption').hidden = false
+  $('pd-close').textContent = '收起单看'
+  $('picked-detail-shell').dataset.open = 'false'
+  setInertState($('picked-detail-shell'), true)
+  $('hud-bottom').dataset.hidden = 'false'
+  setInertState($('hud-bottom'), false)
+  $('callout-layer').dataset.show = 'false'
+  updateResetViewVisibility()
+  syncSelectedProblemChipStates()
+  updateVitruvianVisibility()
+  syncUrlState()
+  announceSr('已回到全身默认视图')
+
+  if (modelReady) {
+    startPoseTransition(1.0, instant)
+    updateBucketTargets(instant)
+    frameVitruvianDefault(instant)
+  }
+}
+
+function setLayer(layerMode, instant = false) {
+  if (!['superficial', 'deep', 'bone'].includes(layerMode)) return
+  activeLayer = layerMode
+  const buttons = [...$('layer-seg').querySelectorAll('button')]
+  let activeIdx = 0
+  let labelZh = '浅层肌'
+  buttons.forEach((b, idx) => {
+    const on = b.dataset.layer === layerMode
+    b.setAttribute('aria-pressed', String(on))
+    if (on) {
+      activeIdx = idx
+      labelZh = b.textContent
+    }
+  })
+  const stepPx = window.innerWidth <= 820 ? 66 : 74
+  $('seg-thumb').style.transform = `translateX(${activeIdx * stepPx}px)`
+  updateResetViewVisibility()
+  announceSr(`已切换至${labelZh}层次`)
+  if (modelReady) updateBucketTargets(instant)
+}
+
+function syncStageStyleWithTheme(isDark, instant = false) {
+  stageStyle = isDark ? 'dark' : 'paper'
+  document.documentElement.classList.toggle('stage-paper', stageStyle === 'paper')
+  document.documentElement.classList.toggle('stage-dark', stageStyle !== 'paper')
+  const posterEl = $('poster-img')
+  if (posterEl && (!modelReady || document.body.dataset.mode === 'fallback')) {
+    posterEl.src = isDark ? './model/poster-dark.webp' : './model/poster.webp'
+  }
+  applyStageLightingForStyle(stageStyle)
+  if (modelReady) {
+    updateBucketTargets(instant)
+    requestFrame()
+  }
+}
+
+function setTheme(mode, instant = false, persist = false) {
+  const apply = () => {
+    const isDark = mode === 'dark'
+    document.documentElement.classList.toggle('theme-dark', isDark)
+    document.documentElement.classList.toggle('theme-light', !isDark)
+    const btn = $('theme-toggle')
+    if (btn) btn.textContent = isDark ? '深色外观' : '浅色外观'
+    if (persist) {
+      try { localStorage.setItem('vitepress-theme-appearance', isDark ? 'dark' : 'light') } catch {}
+    }
+    syncStageStyleWithTheme(isDark, instant)
+    syncUrlState()
+  }
+  if (!IS_STILL && !instant && !reducedMotion && document.startViewTransition) {
+    document.startViewTransition(apply)
+  } else {
+    apply()
+  }
+}
+
+function enterFallbackMode() {
+  if (renderer) {
+    renderer.dispose()
+    renderer = null
+  }
+  const isDark = document.documentElement.classList.contains('theme-dark')
+  $('gl-canvas').style.display = 'none'
+  $('vitruvian-layer').dataset.show = 'false'
+  const posterEl = $('poster-img')
+  posterEl.src = isDark ? './model/poster-dark.webp' : './model/poster.webp'
+  posterEl.style.display = ''
+  posterEl.classList.remove('is-hidden')
+  $('hud-bottom').dataset.hidden = 'true'
+  setInertState($('hud-bottom'), true)
+  $('fallback-box').hidden = false
+  document.body.dataset.mode = 'fallback'
+  renderFallbackRegions()
+
+  window.__bodyMap = {
+    ready: true,
+    isSoftwareGl: true,
+    isDataSaver: () => isDataSaverEnabled(),
+    getState: () => ({
+      mode: document.body.dataset.mode,
+      stageStyle,
+      poseT: +curPoseT.toFixed(3),
+      activeProblemId,
+      pickedCardId,
+      hoveredCardId,
+      activeLayer,
+      sheetMode,
+      litCount: litCardsInProblem.size,
+      vitruvianVisible: false,
+      calloutVisible: false,
+      calloutText: '',
+      camPos: null,
+    }),
+    selectProblem: (id, inst = false) => selectProblem(id, inst),
+    selectSingleMuscle: (id, inst = false) => selectSingleMuscle(id, inst),
+    closePickedDetail: (inst = false) => closePickedDetail(inst),
+    resetToFullBody: (inst = false) => resetToFullBody(inst),
+    setTheme: (m) => setTheme(m, true, true),
+    getRenderInfo: () => ({ calls: 0, triangles: 0 }),
+  }
+  document.body.dataset.ready = '1'
+}
+
+function bindUI() {
+  motionQuery.addEventListener('change', (ev) => {
+    reducedMotion = ev.matches || params.get('reducedMotion') === '1'
+    document.documentElement.classList.toggle('is-reduced-motion', reducedMotion)
+    if (reducedMotion) {
+      camFlight = null
+      poseFlight = null
+    }
+  })
+
+  $('theme-toggle').addEventListener('click', () => {
+    const next = document.documentElement.classList.contains('theme-dark') ? 'light' : 'dark'
+    setTheme(next, false, true)
+  })
+
+  $('focus-filter-btn').addEventListener('click', () => {
+    if ((activeProblemId || pickedCardId) && window.innerWidth <= 820) {
+      resetToFullBody(false)
+    }
+    setDrawerOpen(true)
+    setTimeout(() => $('problem-search').focus(), 60)
+  })
+
+  $('problem-search').addEventListener('input', (e) => {
+    searchQuery = e.target.value
+    $('clear-search').hidden = !searchQuery.length
+    renderCategoryTabs()
+    renderRegionChips()
+    renderDrawerChips()
+  })
+
+  $('problem-search').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const { problems: pList, muscles: mList } = getFilteredDrawerItems()
+      if (pList.length > 0) {
+        e.preventDefault()
+        selectProblem(pList[0].id, false)
+      } else if (mList.length > 0) {
+        e.preventDefault()
+        activeProblemId = null
+        selectSingleMuscle(mList[0].id, false)
+      }
+    } else if (e.key === 'Escape' && searchQuery.length > 0) {
+      e.preventDefault()
+      e.stopPropagation()
+      searchQuery = ''
+      $('problem-search').value = ''
+      $('clear-search').hidden = true
+      renderCategoryTabs()
+      renderRegionChips()
+      renderDrawerChips()
+    }
+  })
+
+  $('clear-search').addEventListener('click', () => {
+    searchQuery = ''
+    $('problem-search').value = ''
+    $('clear-search').hidden = true
+    renderCategoryTabs()
+    renderRegionChips()
+    renderDrawerChips()
+    $('problem-search').focus()
+  })
+
+  $('ap-reset').addEventListener('click', () => resetToFullBody(false))
+  $('pd-close').addEventListener('click', () => closePickedDetail(false))
+
+  $('sheet-grabber').addEventListener('click', () => {
+    setMobileSheetMode(sheetMode === 'peek' ? 'expanded' : 'peek', true)
+  })
+
+  const innerSheet = $('active-inner')
+  let sheetTouchY0 = null
+  innerSheet.addEventListener('pointerdown', (e) => {
+    if (window.innerWidth <= 820) sheetTouchY0 = e.clientY
+  })
+  innerSheet.addEventListener('pointermove', (e) => {
+    if (sheetTouchY0 === null || window.innerWidth > 820) return
+    const dy = e.clientY - sheetTouchY0
+    if (dy < -22 && sheetMode === 'peek') {
+      sheetTouchY0 = null
+      setMobileSheetMode('expanded', true)
+    } else if (dy > 26 && sheetMode === 'expanded' && innerSheet.scrollTop <= 0) {
+      sheetTouchY0 = null
+      setMobileSheetMode('peek', true)
+    }
+  })
+  innerSheet.addEventListener('pointerup', () => { sheetTouchY0 = null })
+  innerSheet.addEventListener('pointercancel', () => { sheetTouchY0 = null })
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (pickedCardId) {
+        e.preventDefault()
+        closePickedDetail(false)
+      } else if (drawerOpen) {
+        e.preventDefault()
+        setDrawerOpen(false)
+        $('more-toggle')?.focus()
+      } else if (activeProblemId || activeRegionFocusId !== null) {
+        e.preventDefault()
+        resetToFullBody(false)
+      } else if (userMovedView || activeLayer !== 'superficial') {
+        e.preventDefault()
+        resetToFullBody(false)
+      }
+    }
+  })
+
+  for (const b of $('layer-seg').querySelectorAll('button')) {
+    b.addEventListener('click', () => setLayer(b.dataset.layer, false))
+  }
+
+  $('reset-view-btn').addEventListener('click', () => {
+    userMovedView = false
+    activeRegionFocusId = null
+    setLayer('superficial', false)
+    updateVitruvianVisibility()
+    startPoseTransition(1.0, false)
+    frameVitruvianDefault(false)
+    updateResetViewVisibility()
+  })
+}
+
+async function fetchModelBufferWithProgress(url, expectedBytes) {
+  const track = $('load-track')
+  const bar = $('load-bar')
+  if (!IS_STILL) {
+    track.dataset.active = 'true'
+    bar.style.transform = 'scaleX(0.06)'
+  }
+  const resp = await fetch(url)
+  if (!resp.ok) throw new Error(`模型下载失败 (${resp.status})`)
+  const total = Number(resp.headers.get('content-length')) || expectedBytes || 1097788
+  if (!resp.body) {
+    const buf = await resp.arrayBuffer()
+    bar.style.transform = 'scaleX(1)'
+    return buf
+  }
+  const reader = resp.body.getReader()
+  const chunks = []
+  let received = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    chunks.push(value)
+    received += value.byteLength
+    if (!IS_STILL) {
+      const ratio = Math.min(0.95, Math.max(0.08, received / total))
+      bar.style.transform = `scaleX(${ratio.toFixed(3)})`
+    }
+  }
+  const out = new Uint8Array(received)
+  let offset = 0
+  for (const c of chunks) {
+    out.set(c, offset)
+    offset += c.byteLength
+  }
+  if (!IS_STILL) bar.style.transform = 'scaleX(1)'
+  return out.buffer
+}
+
+function attachVitruvianMorphTargets(gltfScene, morphBuf) {
+  if (!morphBuf || morphBuf.byteLength < 16) return 0
+  const dv = new DataView(morphBuf)
+  const headerLen = dv.getUint32(0, true)
+  const headerJson = JSON.parse(new TextDecoder().decode(new Uint8Array(morphBuf, 4, headerLen)))
+  const payloadStart = 4 + headerLen
+  const stepPos = headerJson.stepPos || 0.0008
+  const stepNrm = headerJson.stepNrm || (1 / 44)
+  const bMap = headerJson.buckets || {}
+  let attached = 0
+
+  gltfScene.traverse((o) => {
+    if (!o.isMesh) return
+    const bname = o.userData?.name || o.name
+    const info = bMap[bname]
+    if (!info) return
+    const geo = o.geometry
+    const pos0 = geo.attributes.position.array
+    const nrm0 = geo.attributes.normal.array
+    const cnt = info.count
+    if (geo.attributes.position.count !== cnt) return
+
+    const baseByte = payloadStart + info.offset
+    const dp45 = new Int16Array(morphBuf, baseByte, cnt * 3)
+    const dp90 = new Int16Array(morphBuf, baseByte + cnt * 6, cnt * 3)
+
+    const pos45 = new Float32Array(cnt * 3)
+    const pos90 = new Float32Array(cnt * 3)
+
+    for (let ch = 0; ch < 3; ch++) {
+      let acc45 = 0
+      let acc90 = 0
+      const chOff = ch * cnt
+      for (let i = 0; i < cnt; i++) {
+        acc45 += dp45[chOff + i]
+        acc90 += dp90[chOff + i]
+        const k = i * 3 + ch
+        pos45[k] = pos0[k] + acc45 * stepPos
+        pos90[k] = pos0[k] + acc90 * stepPos
+      }
+    }
+
+    geo.morphAttributes.position = [
+      new THREE.BufferAttribute(pos45, 3),
+      new THREE.BufferAttribute(pos90, 3),
+    ]
+
+    if (info.hasNorm) {
+      const dn90 = new Uint8Array(morphBuf, baseByte + cnt * 12, cnt * 3)
+      const nrm45 = new Float32Array(cnt * 3)
+      const nrm90 = new Float32Array(cnt * 3)
+
+      for (let ch = 0; ch < 3; ch++) {
+        let accN = 0
+        const chOff = ch * cnt
+        for (let i = 0; i < cnt; i++) {
+          accN = (accN + dn90[chOff + i]) & 0xff
+          const signed = (accN << 24) >> 24
+          const k = i * 3 + ch
+          nrm90[k] = nrm0[k] + signed * stepNrm
+        }
+      }
+      for (let i = 0; i < cnt; i++) {
+        const k = i * 3
+        let nx = nrm90[k], ny = nrm90[k + 1], nz = nrm90[k + 2]
+        const len90 = Math.hypot(nx, ny, nz) || 1
+        nx /= len90; ny /= len90; nz /= len90
+        nrm90[k] = nx; nrm90[k + 1] = ny; nrm90[k + 2] = nz
+
+        let mx = nrm0[k] + nx, my = nrm0[k + 1] + ny, mz = nrm0[k + 2] + nz
+        const len45 = Math.hypot(mx, my, mz) || 1
+        nrm45[k] = mx / len45; nrm45[k + 1] = my / len45; nrm45[k + 2] = mz / len45
+      }
+      geo.morphAttributes.normal = [
+        new THREE.BufferAttribute(nrm45, 3),
+        new THREE.BufferAttribute(nrm90, 3),
+      ]
+    }
+
+    geo.morphTargetsRelative = false
+    o.updateMorphTargets()
+    attached++
+  })
+  return attached
+}
+
+// GPU 离屏深度遮挡像素实测器：逐张核验当前点亮或单看肌群卡在可用视区内的真实无遮挡可见像素数，数学级拦截「深层肌被挡死」与「漏亮」
+let auditRt = null
+const auditMatBlock = new THREE.MeshBasicMaterial({ color: 0x000000 })
+const auditMatTarget = new THREE.MeshBasicMaterial({ color: 0xffffff })
+
+function auditCardVisibility() {
+  if (!renderer || !scene || !camera || !modelReady) return {}
+  const L = getStageLayoutRects()
+  const rw = 320
+  const rh = Math.max(160, Math.round((L.h / L.w) * rw))
+  if (!auditRt || auditRt.width !== rw || auditRt.height !== rh) {
+    if (auditRt) auditRt.dispose()
+    auditRt = new THREE.WebGLRenderTarget(rw, rh, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: true,
+    })
+  }
+
+  const cardsToCheck = pickedCardId
+    ? [pickedCardId]
+    : (activeProblemId && problemMap[activeProblemId] ? problemMap[activeProblemId].muscles : [])
+  if (!cardsToCheck.length) return {}
+
+  const uMinX = Math.max(0, Math.floor((L.usableLeft / L.w) * rw))
+  const uMaxX = Math.min(rw, Math.ceil((L.usableRight / L.w) * rw))
+  // WebGL readPixels y=0 在底部，故屏幕顶部 usableTop 对应高 y，usableBottom 对应低 y
+  const glMinY = Math.max(0, Math.floor(((L.h - L.usableBottom) / L.h) * rh))
+  const glMaxY = Math.min(rh, Math.ceil(((L.h - L.usableTop) / L.h) * rh))
+
+  const prevBg = scene.background
+  const prevTarget = renderer.getRenderTarget()
+  const prevClearCol = renderer.getClearColor(new THREE.Color())
+  const prevClearAlpha = renderer.getClearAlpha()
+  const saved = bucketEntries.map((b) => ({ b, vis: b.mesh.visible, mat: b.mesh.material }))
+  const shadowVis = shadowPlane ? shadowPlane.visible : false
+  if (shadowPlane) shadowPlane.visible = false
+  scene.background = null
+
+  const buf = new Uint8Array(rw * rh * 4)
+  const out = {}
+
+  try {
+    renderer.setRenderTarget(auditRt)
+    renderer.setClearColor(0x000000, 1)
+
+    for (const cid of cardsToCheck) {
+      for (const item of saved) {
+        const b = item.b
+        if (!item.vis) {
+          b.mesh.visible = false
+        } else if (b.card === cid && b.curOpacity >= 0.14) {
+          b.mesh.visible = true
+          b.mesh.material = auditMatTarget
+        } else if (b.curOpacity >= 0.95) {
+          // 仅不透明（curOpacity >= 0.95）的非目标网格参与深度遮挡；半透明天窗不挡死深层目标
+          b.mesh.visible = true
+          b.mesh.material = auditMatBlock
+        } else {
+          b.mesh.visible = false
+        }
+      }
+      renderer.clear(true, true, true)
+      renderer.render(scene, camera)
+      renderer.readRenderTargetPixels(auditRt, 0, 0, rw, rh, buf)
+
+      let pxCount = 0
+      for (let y = glMinY; y < glMaxY; y++) {
+        const rowOff = y * rw * 4
+        for (let x = uMinX; x < uMaxX; x++) {
+          if (buf[rowOff + x * 4] > 180) pxCount++
+        }
+      }
+      out[cid] = pxCount
+    }
+  } finally {
+    for (const item of saved) {
+      item.b.mesh.visible = item.vis
+      item.b.mesh.material = item.mat
+    }
+    if (shadowPlane) shadowPlane.visible = shadowVis
+    scene.background = prevBg
+    renderer.setClearColor(prevClearCol, prevClearAlpha)
+    renderer.setRenderTarget(prevTarget)
+    renderer.render(scene, camera)
+  }
+  return out
+}
+
+async function boot() {
+  const bootT0 = performance.now()
+  const wantDark = document.documentElement.classList.contains('theme-dark') || params.get('theme') === 'dark'
+  setTheme(wantDark ? 'dark' : 'light', true, false)
+
+  pack = await fetch('./data/pack.json').then((r) => {
+    if (!r.ok) throw new Error(`pack.json ${r.status}`)
+    return r.json()
+  })
+
+  muscleMap = Object.fromEntries(pack.muscles.map((m) => [m.id, m]))
+  problemMap = Object.fromEntries(pack.problems.map((p) => [p.id, p]))
+  regionMap = Object.fromEntries(pack.regions.map((r) => [r.id, r]))
+  cardAnchors = pack.cardAnchors || {}
+  vitMeta = pack.vitruvian || { ySole: 0.0067, yCrown: 1.6980, heightH: 1.6913, pubisRatio: 0.50, navelRatio: 0.605 }
+  ySole = vitMeta.ySole
+  yCrown = vitMeta.yCrown
+  bodyHeight = vitMeta.heightH
+
+  bindUI()
+  renderHotAndAllChips()
+
+  const initProb = params.get('p') || params.get('problem')
+  if (initProb && problemMap[initProb]) {
+    selectProblem(initProb, true)
+  }
+
+  try {
+    setupThree()
+  } catch (err) {
+    console.warn('WebGL 初始化不可用，切换静态降级态', err)
+    enterFallbackMode()
+    return
+  }
+
+  dracoLoader = new DRACOLoader().setDecoderPath('./draco/')
+  gltfLoader = new GLTFLoader().setDRACOLoader(dracoLoader)
+
+  let gltf
+  let morphBuf = null
+  let downloadMs = 0
+  let decodeMs = 0
+  try {
+    const dlT0 = performance.now()
+    const morphPromise = pack.vitruvianMorph
+      ? fetch(`./${pack.vitruvianMorph}`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)
+      : Promise.resolve(null)
+    const [arrayBuf, mBuf] = await Promise.all([
+      fetchModelBufferWithProgress(`./${pack.model}`, pack.modelRawBytes),
+      morphPromise,
+    ])
+    morphBuf = mBuf
+    downloadMs = Math.round(performance.now() - dlT0)
+
+    const decT0 = performance.now()
+    gltf = await gltfLoader.parseAsync(arrayBuf, './model/')
+    if (morphBuf) attachVitruvianMorphTargets(gltf.scene, morphBuf)
+    decodeMs = Math.round(performance.now() - decT0)
+  } catch (err) {
+    console.warn('模型加载或解码失败，退回静态降级态', err)
+    enterFallbackMode()
+    return
+  } finally {
+    $('load-track').dataset.active = 'false'
+    $('load-hint').dataset.show = 'false'
+  }
+
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return
+    const bname = o.userData?.name || o.name
+    o.name = bname
+    const meta = pack.buckets[bname]
+    if (!meta) {
+      o.visible = false
+      return
+    }
+    const [card, layer, region, kind, isOcc, side = 'b'] = meta
+    const hasMorph = Boolean(o.geometry.morphAttributes?.position?.length)
+    const { matOpaque, matTrans, uniforms } = createBucketMaterials(kind, layer, hasMorph)
+    o.material = matOpaque
+    const initCol = kind === 'bone'
+      ? pal().boneDefault
+      : (kind === 'statue_face' ? pal().statueFace : (layer === 'deep' ? pal().muscleDeep : pal().muscleSup))
+
+    const posAttr = o.geometry.attributes.position
+    const restBox = new THREE.Box3().setFromBufferAttribute(posAttr)
+    const samplePts = []
+    if (posAttr && posAttr.count > 0) {
+      let iMinX = 0, iMaxX = 0, iMinY = 0, iMaxY = 0, iMinZ = 0, iMaxZ = 0
+      for (let i = 1; i < posAttr.count; i++) {
+        const vx = posAttr.getX(i), vy = posAttr.getY(i), vz = posAttr.getZ(i)
+        if (vx < posAttr.getX(iMinX)) iMinX = i
+        if (vx > posAttr.getX(iMaxX)) iMaxX = i
+        if (vy < posAttr.getY(iMinY)) iMinY = i
+        if (vy > posAttr.getY(iMaxY)) iMaxY = i
+        if (vz < posAttr.getZ(iMinZ)) iMinZ = i
+        if (vz > posAttr.getZ(iMaxZ)) iMaxZ = i
+      }
+      const idxs = new Set([iMinX, iMaxX, iMinY, iMaxY, iMinZ, iMaxZ])
+      const stride = Math.max(1, Math.floor(posAttr.count / 90))
+      for (let i = 0; i < posAttr.count; i += stride) idxs.add(i)
+      for (const idx of idxs) {
+        samplePts.push(new THREE.Vector3(posAttr.getX(idx), posAttr.getY(idx), posAttr.getZ(idx)))
+      }
+    }
+    if (hasMorph) {
+      const vitBox = new THREE.Box3().setFromBufferAttribute(o.geometry.morphAttributes.position[1])
+      o.geometry.boundingBox = restBox.clone().union(vitBox)
+      o.geometry.boundingSphere = new THREE.Sphere()
+      o.geometry.boundingBox.getBoundingSphere(o.geometry.boundingSphere)
+    } else {
+      o.geometry.boundingBox = restBox.clone()
+      o.geometry.computeBoundingSphere()
+    }
+
+    const entry = {
+      name: bname,
+      mesh: o,
+      lod0Geo: o.geometry,
+      hiGeoActive: false,
+      hasMorph,
+      restBox,
+      samplePts,
+      card,
+      layer,
+      region,
+      kind,
+      isOcc: Boolean(isOcc),
+      isCervicalBone: bname === 'B__cervical__bone__r1',
+      side,
+      matOpaque,
+      matTrans,
+      uniforms,
+      curOpacity: 1,
+      tgtOpacity: 1,
+      fromOpacity: 1,
+      curTint: initCol.clone(),
+      tgtTint: initCol.clone(),
+      fromTint: initCol.clone(),
+      curEmissive: EMISSIVE_NONE.clone(),
+      tgtEmissive: EMISSIVE_NONE.clone(),
+      fromEmissive: EMISSIVE_NONE.clone(),
+      curSculpt: kind === 'bone' ? 0.42 : (kind === 'statue_face' ? 0.58 : 0.84),
+      tgtSculpt: kind === 'bone' ? 0.42 : (kind === 'statue_face' ? 0.58 : 0.84),
+      fromSculpt: kind === 'bone' ? 0.42 : (kind === 'statue_face' ? 0.58 : 0.84),
+      curGhostRim: 0,
+      tgtGhostRim: 0,
+      fromGhostRim: 0,
+      animDur: 0.16,
+      animGrow: false,
+      animElapsed: 1,
+    }
+    bucketEntries.push(entry)
+    bucketByMesh.set(o, entry)
+    if (hasMorph) morphBuckets.push(entry)
+  })
+
+  scene.add(gltf.scene)
+  modelReady = true
+
+  const initLayer = params.get('layer')
+  if (initLayer) setLayer(initLayer, true)
+
+  const initCard = params.get('m') || params.get('card')
+
+  if (activeProblemId) {
+    applyPoseMorph(0.0)
+    litCardsInProblem = new Set(problemMap[activeProblemId].muscles)
+    focusProblemCamera(problemMap[activeProblemId], true)
+    updateBucketTargets(true)
+  } else {
+    applyPoseMorph(initCard ? 0.0 : 1.0)
+    updateBucketTargets(true)
+    frameVitruvianDefault(true)
+  }
+
+  if (initCard && muscleMap[initCard]) {
+    selectSingleMuscle(initCard, true)
+    if (params.get('waitHi') === '1') {
+      await streamRegionDetail(muscleMap[initCard].region)
+    }
+  }
+
+  const tFirstDraw0 = performance.now()
+  stepSimulation(0.016)
+  const firstDrawCostMs = performance.now() - tFirstDraw0
+  if (!isSoftwareGl && firstDrawCostMs > 450) {
+    isSoftwareGl = true
+    renderer.setPixelRatio(0.75)
+  }
+  renderVitruvianDiagram()
+  updateVitruvianVisibility()
+
+  const firstRenderTotalMs = Math.round(performance.now() - bootT0)
+  const drawCalls = renderer.info.render.calls
+  const triangles = renderer.info.render.triangles
+
+  $('gl-canvas').classList.add('is-ready')
+  if (IS_STILL || reducedMotion) {
+    $('poster-img').classList.add('is-hidden')
+    $('poster-img').style.display = 'none'
+  } else {
+    setTimeout(() => {
+      $('poster-img').classList.add('is-hidden')
+      $('poster-img').style.display = 'none'
+    }, 380)
+  }
+
+  scheduleIdleTransparentPrewarm()
+
+  const measureFraming = () => {
+    const shell = $('stage-shell')
+    const sRect = shell.getBoundingClientRect()
+    const L = getStageLayoutRects()
+    const H = bodyHeight
+    const navelR = vitMeta?.navelRatio || 0.605
+
+    const pSole = projectCoronalPoint(0, ySole)
+    const pCrown = projectCoronalPoint(0, yCrown)
+    const pJaw = projectCoronalPoint(0, ySole + 0.878 * H)
+    const armY = ySole + ((vitMeta?.shoulderRatio || 0.818) - 0.02) * H
+    const pLeft = projectCoronalPoint(-H * 0.5, armY)
+    const pRight = projectCoronalPoint(H * 0.5, armY)
+
+    const humanH = pSole.y - pCrown.y
+    const humanW = pRight.x - pLeft.x
+    const circleR = navelR * humanH
+    const circleCx = (pLeft.x + pRight.x) * 0.5
+    const circleCy = pSole.y - navelR * humanH
+    const circleTop = circleCy - circleR
+    const circleBottom = circleCy + circleR
+    const circleLeft = circleCx - circleR
+    const circleRight = circleCx + circleR
+    const rulerY = pSole.y + Math.max(8, humanH * 0.017)
+
+    // 额外测量真机屏幕上的头顶与下颌投影点（供点亮态脏裁切检测）
+    const crown3 = new THREE.Vector3(0, yCrown, 0).project(camera)
+    const jaw3 = new THREE.Vector3(0, ySole + 0.878 * H, 0).project(camera)
+    const crownScreenY = (-crown3.y * 0.5 + 0.5) * L.h
+    const jawScreenY = (-jaw3.y * 0.5 + 0.5) * L.h
+
+    let litBounds = null
+    if (activeProblemId && problemMap[activeProblemId]) {
+      const cSet = new Set(problemMap[activeProblemId].muscles)
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+      const tmp = new THREE.Vector3()
+      for (const b of bucketEntries) {
+        if (!cSet.has(b.card) || !b.samplePts) continue
+        for (const p of b.samplePts) {
+          tmp.copy(p).project(camera)
+          const px = (tmp.x * 0.5 + 0.5) * L.w
+          const py = (-tmp.y * 0.5 + 0.5) * L.h
+          if (px < minX) minX = px
+          if (px > maxX) maxX = px
+          if (py < minY) minY = py
+          if (py > maxY) maxY = py
+        }
+      }
+      if (minX < Infinity) {
+        litBounds = {
+          minX: +minX.toFixed(1),
+          maxX: +maxX.toFixed(1),
+          minY: +minY.toFixed(1),
+          maxY: +maxY.toFixed(1),
+          widthPx: +(maxX - minX).toFixed(1),
+          heightPx: +(maxY - minY).toFixed(1),
+          centerX: +((minX + maxX) * 0.5).toFixed(1),
+          centerY: +((minY + maxY) * 0.5).toFixed(1),
+          widthRatioOfUsablePct: +(((maxX - minX) / L.usableW) * 100).toFixed(1),
+          heightRatioOfUsablePct: +(((maxY - minY) / L.usableH) * 100).toFixed(1),
+          clearOfTopPx: +(minY - L.usableTop).toFixed(1),
+          clearOfSheetPx: +(L.usableBottom - maxY).toFixed(1),
+          clearOfPanelPx: +(minX - (L.isMobile ? 0 : L.panelRight)).toFixed(1),
+          clearOfRightPx: +(L.w - maxX).toFixed(1),
+        }
+      }
+    }
+
+    let pickedBounds = null
+    if (pickedCardId) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+      const tmp = new THREE.Vector3()
+      for (const b of bucketEntries) {
+        if (b.card !== pickedCardId || !b.samplePts) continue
+        for (const p of b.samplePts) {
+          tmp.copy(p).project(camera)
+          const px = (tmp.x * 0.5 + 0.5) * L.w
+          const py = (-tmp.y * 0.5 + 0.5) * L.h
+          if (px < minX) minX = px
+          if (px > maxX) maxX = px
+          if (py < minY) minY = py
+          if (py > maxY) maxY = py
+        }
+      }
+      const pillRect = $('callout-pill').getBoundingClientRect()
+      const shortSide = Math.min(L.usableW, L.usableH)
+      const majorSpan = Math.max(maxX - minX, maxY - minY)
+      pickedBounds = {
+        minX: +minX.toFixed(1),
+        maxX: +maxX.toFixed(1),
+        minY: +minY.toFixed(1),
+        maxY: +maxY.toFixed(1),
+        widthPx: +(maxX - minX).toFixed(1),
+        heightPx: +(maxY - minY).toFixed(1),
+        shortSidePx: +shortSide.toFixed(1),
+        heightRatioOfShortSidePct: +(((maxY - minY) / shortSide) * 100).toFixed(1),
+        majorRatioOfShortSidePct: +((majorSpan / shortSide) * 100).toFixed(1),
+        clearOfPanelPx: +(minX - (L.isMobile ? 0 : L.panelRight)).toFixed(1),
+        clearOfSheetPx: +(L.usableBottom - maxY).toFixed(1),
+        calloutLeftRelStage: +(pillRect.left - sRect.left).toFixed(1),
+        calloutRightRelStage: +(pillRect.right - sRect.left).toFixed(1),
+        calloutTopRelStage: +(pillRect.top - sRect.top).toFixed(1),
+        calloutBottomRelStage: +(pillRect.bottom - sRect.top).toFixed(1),
+        calloutClearOfPanelPx: +((pillRect.left - sRect.left) - (L.isMobile ? 0 : L.panelRight)).toFixed(1),
+        calloutInsideRightPx: +(L.w - (pillRect.right - sRect.left)).toFixed(1),
+      }
+    }
+
+    const statueFaceBucket = bucketEntries.find((b) => b.kind === 'statue_face')
+    let mobileGaps = null
+    if (L.isMobile && !activeProblemId && !pickedCardId) {
+      const hbRect = $('hud-bottom').getBoundingClientRect()
+      const pbRect = $('problem-bar').getBoundingClientRect()
+      const hbBot = hbRect.bottom - sRect.top
+      const pbTop = pbRect.top - sRect.top
+      mobileGaps = {
+        gapTitleToCircleTopPx: +(circleTop - L.heroBottom).toFixed(1),
+        gapRulerToLayerBarPx: +(L.hudBottomTop - rulerY).toFixed(1),
+        gapLayerBarToPillsPx: +(pbTop - hbBot).toFixed(1),
+      }
+    }
+
+    return {
+      stageW: L.w,
+      stageH: L.h,
+      isMobile: L.isMobile,
+      panelLeftPx: L.isMobile ? null : +L.panelLeft.toFixed(1),
+      panelRightPx: L.isMobile ? null : +L.panelRight.toFixed(1),
+      usableLeftPx: +L.usableLeft.toFixed(1),
+      usableRightPx: +L.usableRight.toFixed(1),
+      usableTopPx: +L.usableTop.toFixed(1),
+      usableBottomPx: +L.usableBottom.toFixed(1),
+      usableW: +L.usableW.toFixed(1),
+      usableH: +L.usableH.toFixed(1),
+      usableCenterX: +(L.usableLeft + L.usableW * 0.5).toFixed(1),
+      usableCenterY: +(L.usableTop + L.usableH * 0.5).toFixed(1),
+      humanHeightPx: +humanH.toFixed(1),
+      humanHeightOfStagePct: +((humanH / L.h) * 100).toFixed(1),
+      humanWidthPx: +humanW.toFixed(1),
+      humanWidthOfStagePct: +((humanW / L.w) * 100).toFixed(1),
+      headHeightOfBodyPct: +(((pJaw.y - pCrown.y) / Math.max(1, humanH)) * 100).toFixed(2),
+      mobileGaps,
+      circleDiamPx: +(circleR * 2).toFixed(1),
+      circleMarginTopPx: +circleTop.toFixed(1),
+      circleMarginBottomPx: +(L.h - circleBottom).toFixed(1),
+      circleGapFromPanelPx: L.isMobile ? null : +(circleLeft - L.panelRight).toFixed(1),
+      circleMarginRightPx: +(L.w - circleRight).toFixed(1),
+      circleMarginTopPct: +((circleTop / L.h) * 100).toFixed(2),
+      circleMarginBottomPct: +(((L.h - circleBottom) / L.h) * 100).toFixed(2),
+      circleGapFromPanelPct: L.isMobile ? null : +(((circleLeft - L.panelRight) / L.h) * 100).toFixed(2),
+      circleMarginRightPct: +(((L.w - circleRight) / L.h) * 100).toFixed(2),
+      crownScreenY: +crownScreenY.toFixed(1),
+      jawScreenY: +jawScreenY.toFixed(1),
+      headClippedByCrop,
+      statueFaceVisible: Boolean(statueFaceBucket?.mesh?.visible),
+      statueFaceOpacity: statueFaceBucket ? +statueFaceBucket.curOpacity.toFixed(3) : 0,
+      loadedRegions: [...loadedRegions],
+      litBounds,
+      pickedBounds,
+    }
+  }
+
+  window.__bodyMap = {
+    ready: true,
+    isSoftwareGl,
+    isPrewarmed: () => prewarmDone,
+    isDataSaver: () => isDataSaverEnabled(),
+    measureFraming,
+    auditCardVisibility,
+    getState: () => ({
+      mode: document.body.dataset.mode,
+      stageStyle,
+      reducedMotion,
+      poseT: +curPoseT.toFixed(3),
+      activeProblemId,
+      pickedCardId,
+      hoveredCardId,
+      activeRegionFocusId,
+      activeLayer,
+      sheetMode,
+      drawerOpen,
+      litCount: litCardsInProblem.size,
+      loadedRegions: [...loadedRegions],
+      vitruvianVisible: $('vitruvian-layer').dataset.show === 'true',
+      calloutVisible: $('callout-layer').dataset.show === 'true',
+      calloutText: $('callout-name').textContent,
+      camPos: camera ? camera.position.toArray().map((v) => +v.toFixed(3)) : null,
+    }),
+    metrics: {
+      downloadMs,
+      decodeMs,
+      firstRenderTotalMs,
+      drawCalls,
+      triangles,
+      bucketCount: bucketEntries.length,
+    },
+    selectProblem: (id, inst = false) => selectProblem(id, inst),
+    selectSingleMuscle: (id, inst = false) => selectSingleMuscle(id, inst),
+    flyToRegion: (id, inst = false) => flyToRegion(id, inst),
+    closePickedDetail: (inst = false) => closePickedDetail(inst),
+    resetToFullBody: (inst = false) => resetToFullBody(inst),
+    setHoveredCard: (id) => setHoveredCard(id),
+    setLayer: (m, inst = false) => setLayer(m, inst),
+    setMobileSheetMode: (m) => setMobileSheetMode(m, true),
+    setDrawerOpen: (on) => setDrawerOpen(on),
+    setTheme: (m) => setTheme(m, false, true),
+    streamRegionDetail: (id) => streamRegionDetail(id),
+    rotateAzimuthBy: (rad) => {
+      rotateAzimuthBy(rad)
+      renderer.render(scene, camera)
+      updateCalloutOverlay()
+    },
+    moveDemoCursor: (x, y, down = false, show = true) => {
+      const el = $('demo-cursor')
+      el.hidden = !show
+      if (show) {
+        el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) scale(${down ? 0.76 : 1})`
+        el.dataset.down = String(down)
+      }
+    },
+    stepClock: (dtMs) => stepSimulation(dtMs / 1000),
+    getRenderInfo: () => ({
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+    }),
+    captureCanvasWebp: (q = 0.80) => $('gl-canvas').toDataURL('image/webp', q),
+  }
+  document.body.dataset.mode = '3d'
+  document.body.dataset.ready = '1'
+}
+
+boot().catch((err) => {
+  console.error(err)
+  enterFallbackMode()
+})
