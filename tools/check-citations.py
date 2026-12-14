@@ -366,11 +366,13 @@ def audit_repository(repo_root: Path, records: dict[str, dict]) -> dict:
                             "title": clean_title,
                         })
                     elif is_consensus_only and not is_sys_or_guideline:
-                        anomalies["consensus_boundary_notes"].append({
-                            "file": rel, "ref": num, "pmid": p, "grade": grade,
-                            "reason": f"专家共识声明（pubtype={rec.get('pubtype', [])}），请人工确认按临床指南（A）还是专家共识（D）归类",
-                            "title": clean_title,
-                        })
+                        # 已按库内规则显式标明「A（国际共识 / 学会共识）」的属于已确认归类，仅对未注明的共识声明提示人工确认
+                        if not any(k in line for k in ("国际共识", "学会共识")):
+                            anomalies["consensus_boundary_notes"].append({
+                                "file": rel, "ref": num, "pmid": p, "grade": grade,
+                                "reason": f"专家共识声明（pubtype={rec.get('pubtype', [])}），请人工确认注明 A（国际共识）还是归为 D",
+                                "title": clean_title,
+                            })
                     elif not is_sys_or_guideline:
                         anomalies["grade_type_conflicts"].append({
                             "file": rel, "ref": num, "pmid": p, "grade": grade,
