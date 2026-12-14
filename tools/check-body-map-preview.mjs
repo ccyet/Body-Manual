@@ -572,8 +572,26 @@ async function main() {
         errs,
       )
 
-      // 手机端：上拉底卡（验证 peek -> expanded 展开及主按钮可达）
+      // 手机端：验证无需先退回全身即可直接换困扰（「换一个」按钮 + 顶部热门药丸渐隐提示）与上拉底卡
       if (env.mobile) {
+        const directSwitchCheck = await evalJs(`(() => {
+          const hotRow = document.getElementById('hot-row');
+          const pbDisp = getComputedStyle(document.getElementById('problem-bar')).display;
+          const swBtn = document.getElementById('ap-switch');
+          const swRect = swBtn.getBoundingClientRect();
+          const fadeActive = hotRow.dataset.atEnd === 'false';
+          return {
+            pbVisible: pbDisp !== 'none',
+            swVisible: swRect.width >= 40 && swRect.height >= 24,
+            fadeActive,
+          };
+        })()`)
+        assertCond(
+          directSwitchCheck.pbVisible && directSwitchCheck.swVisible && directSwitchCheck.fadeActive,
+          `[mobile] 选中困扰后直换入口或右缘渐隐提示缺失: ${JSON.stringify(directSwitchCheck)}`,
+          errs,
+        )
+
         const sheetCheck = await evalJs(`new Promise((resolve) => {
           const before = window.__bodyMap.getState().sheetMode;
           document.getElementById('sheet-grabber').click();
@@ -610,12 +628,15 @@ async function main() {
       })`)
       const singleCheck = await evalJs(`(() => {
         const st = window.__bodyMap.getState();
+        const fr = window.__bodyMap.measureFraming();
         const linkEl = document.getElementById('pd-link');
         return {
           pickedCardId: st.pickedCardId,
           detailOpen: document.getElementById('picked-detail-shell').dataset.open === 'true',
           linkText: linkEl?.textContent?.trim() || '',
           linkHref: linkEl?.getAttribute('href') || '',
+          pickedBounds: fr.pickedBounds,
+          camPos: st.camPos,
         };
       })()`)
       assertCond(
@@ -626,6 +647,38 @@ async function main() {
         `[${env.key}] 点单块 5-1 详情异常: ${JSON.stringify(singleCheck)}`,
         errs,
       )
+      assertCond(
+        (singleCheck.pickedBounds?.realClearOfSheetPx ?? 0) >= 12 &&
+        (singleCheck.pickedBounds?.calloutOverlapMusclePx2 ?? 999) <= 80,
+        `[${env.key}] 单块被底卡遮挡或引线压住肌肉: ${JSON.stringify(singleCheck.pickedBounds)}`,
+        errs,
+      )
+
+      // 手机端：单块态下拉与上拉底卡时镜头跟随底卡高度重新取景
+      if (env.mobile) {
+        const refollowCheck = await evalJs(`new Promise((resolve) => {
+          const b0 = window.__bodyMap.measureFraming().pickedBounds;
+          const midYExpanded = (b0.minY + b0.maxY) * 0.5;
+          document.getElementById('sheet-grabber').click();
+          setTimeout(() => {
+            const b1 = window.__bodyMap.measureFraming().pickedBounds;
+            const midYPeek = (b1.minY + b1.maxY) * 0.5;
+            const clearPeek = b1?.realClearOfSheetPx ?? 0;
+            document.getElementById('sheet-grabber').click();
+            setTimeout(() => {
+              const b2 = window.__bodyMap.measureFraming().pickedBounds;
+              const clearReExpand = b2?.realClearOfSheetPx ?? 0;
+              const screenDeltaY = Math.abs(midYPeek - midYExpanded);
+              resolve({ screenDeltaY: +screenDeltaY.toFixed(1), clearPeek, clearReExpand });
+            }, 580);
+          }, 580);
+        })`)
+        assertCond(
+          refollowCheck.screenDeltaY > 40 && refollowCheck.clearPeek >= 12 && refollowCheck.clearReExpand >= 12,
+          `[mobile] 单块态底卡高度变化后镜头未跟随重取景: ${JSON.stringify(refollowCheck)}`,
+          errs,
+        )
+      }
 
       // Step E: 按真实键盘 Esc（从单块退回该困扰全部点亮）
       await pressEscape()
@@ -649,14 +702,23 @@ async function main() {
         errs,
       )
 
-      // Step G: 换一条困扰（经「全部 46 个问题」抽屉搜索「脚踝」并用键盘回车选中，再切圆肩 P03）
-      await evalJs(`(() => {
+      // Step G: 换一条困扰（抽屉校验「回头、转身转不动」不被截成「回头」，搜索「脚踝」并用键盘回车选中，再无需回全身直接换圆肩 P03）
+      const drawerF04Text = await evalJs(`(() => {
         document.getElementById('more-toggle').click();
         const inp = document.getElementById('problem-search');
         inp.focus();
+        inp.value = '腰';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        const f04 = document.querySelector('#all-chips button[data-pid="F04"]')?.textContent?.trim() || '';
         inp.value = '脚踝';
         inp.dispatchEvent(new Event('input', { bubbles: true }));
+        return f04;
       })()`)
+      assertCond(
+        drawerF04Text === '回头、转身转不动',
+        `[${env.key}] 抽屉搜索中 F04 短名被截断: "${drawerF04Text}"`,
+        errs,
+      )
       await pressEnter()
       await evalJs(`new Promise((r) => setTimeout(r, ${env.reduced ? 80 : 650}))`)
       const searchPickState = await evalJs(`window.__bodyMap.getState()`)

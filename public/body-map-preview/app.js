@@ -118,6 +118,7 @@ const PALETTE = {
     hiGroup: new THREE.Color(0xc6573c),
     hiPick: new THREE.Color(0xdc6c4f),
     hiDim: new THREE.Color(0x633c32),
+    cutawayInk: new THREE.Color(0xb2aa9c),
     emGroup: new THREE.Color(0x160401),
     emPick: new THREE.Color(0x280903),
     emDim: new THREE.Color(0x050100),
@@ -143,6 +144,7 @@ const PALETTE = {
     hiGroup: new THREE.Color(0xbd5035),
     hiPick: new THREE.Color(0xd26245),
     hiDim: new THREE.Color(0x86574b),
+    cutawayInk: new THREE.Color(0x6b6052),
     emGroup: new THREE.Color(0x110301),
     emPick: new THREE.Color(0x220702),
     emDim: new THREE.Color(0x040100),
@@ -163,7 +165,10 @@ function pal() {
   return PALETTE[stageStyle] || PALETTE.paper
 }
 
+const UNSPLIT_PROBLEM_IDS = new Set(['F04', 'F10', 'R11', 'R13'])
+
 function shortProblemTitle(p) {
+  if (UNSPLIT_PROBLEM_IDS.has(p.id)) return p.title.zh
   return p.title.zh.split(/[、，]/)[0]
 }
 
@@ -186,8 +191,8 @@ function parseMuscleDisplay(m) {
 }
 
 function createBucketMaterials(kind, layer, hasMorph = false) {
-  const isBone = kind === 'bone'
-  const isStatueFace = kind === 'statue_face'
+  const isBone = kind === 'bone' || kind === 'occiput_bone'
+  const isStatueFace = kind === 'statue_face' || kind === 'statue_nape'
   const p = pal()
   const baseCol = isBone
     ? p.boneDefault.clone()
@@ -197,8 +202,10 @@ function createBucketMaterials(kind, layer, hasMorph = false) {
     uTint: { value: baseCol.clone() },
     uEmissive: { value: EMISSIVE_NONE.clone() },
     uRimCol: { value: p.ghostRimCol.clone() },
-    uSculpt: { value: isBone ? 0.42 : (isStatueFace ? 0.58 : 0.84) },
+    uSculpt: { value: isBone ? 0.42 : (isStatueFace ? 0.50 : 0.84) },
+    uGrooveMin: { value: isStatueFace ? 0.58 : 0.24 },
     uGhostRim: { value: 0.0 },
+    uCutaway: { value: 0.0 },
   }
 
   const patchShader = (shader) => {
@@ -209,7 +216,9 @@ function createBucketMaterials(kind, layer, hasMorph = false) {
       uniform vec3 uEmissive;
       uniform vec3 uRimCol;
       uniform float uSculpt;
+      uniform float uGrooveMin;
       uniform float uGhostRim;
+      uniform float uCutaway;
       ` + shader.fragmentShader
 
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -227,23 +236,29 @@ function createBucketMaterials(kind, layer, hasMorph = false) {
       vec3 vDir = normalize(vViewPosition);
       float ndv = clamp(abs(dot(normal, vDir)), 0.0, 1.0);
 
-      float groove = mix(1.0, mix(0.24, 1.12, smoothstep(0.05, 0.90, pow(ndv, 0.70))), uSculpt);
+      float groove = mix(1.0, mix(uGrooveMin, 1.12, smoothstep(0.05, 0.90, pow(ndv, 0.70))), uSculpt);
       diffuseColor.rgb *= groove;
 
       totalEmissiveRadiance += uEmissive * mix(0.55, 1.12, pow(ndv, 1.1));
 
       float rim = pow(1.0 - ndv, 3.2);
       totalEmissiveRadiance += uRimCol * rim * (0.045 + uGhostRim * 0.20);
+
+      if (uCutaway > 0.005) {
+        float cutEdge = smoothstep(0.38, 0.90, 1.0 - ndv);
+        float contourAlpha = mix(0.020, 0.42, pow(cutEdge, 1.45));
+        diffuseColor.a = mix(diffuseColor.a, contourAlpha, uCutaway);
+      }
       `,
     )
   }
 
-  const keySuffix = hasMorph ? 'morph-b1' : 'static-b1'
+  const keySuffix = `${hasMorph ? 'morph' : 'static'}-${isStatueFace ? 'statue' : 'body'}-b2`
   const matOpaque = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: isBone ? 0.87 : (isStatueFace ? 0.90 : 0.92),
     metalness: 0.0,
-    side: THREE.FrontSide,
+    side: isStatueFace ? THREE.DoubleSide : THREE.FrontSide,
     transparent: false,
     opacity: 1.0,
     depthWrite: true,
@@ -864,40 +879,55 @@ function getStageLayoutRects() {
     }
   }
 
+  const htmlEl = document.documentElement
+  const hasOpenCard = Boolean(activeProblemId || pickedCardId)
+  const snapLayout = hasOpenCard && !IS_STILL && !reducedMotion
+  if (snapLayout) htmlEl.classList.add('is-measuring-layout')
+
+  const sRectNow = shell.getBoundingClientRect()
   const heroEl = document.querySelector('.hero-copy')
   const heroRect = heroEl ? heroEl.getBoundingClientRect() : null
-  const heroBottom = (!activeProblemId && !pickedCardId && heroRect && heroRect.height > 4)
-    ? Math.max(60, heroRect.bottom - sRect.top)
+  const heroBottom = (!hasOpenCard && heroRect && heroRect.height > 4)
+    ? Math.max(60, heroRect.bottom - sRectNow.top)
+    : 14
+
+  const pbEl = $('problem-bar')
+  const pbRect = pbEl ? pbEl.getBoundingClientRect() : null
+  const topBarBottom = (hasOpenCard && pbRect && pbRect.height > 4)
+    ? Math.max(14, Math.min(h * 0.44, pbRect.bottom - sRectNow.top))
     : 14
 
   const hudBotEl = $('hud-bottom')
   const hbRect = hudBotEl ? hudBotEl.getBoundingClientRect() : null
-  const hudBottomTop = (!activeProblemId && !pickedCardId && hbRect && hbRect.height > 4)
-    ? Math.min(h - 80, hbRect.top - sRect.top)
+  const hudBottomTop = (!hasOpenCard && hbRect && hbRect.height > 4)
+    ? Math.min(h - 80, hbRect.top - sRectNow.top)
     : (h - 140)
 
-  const abEl = $('active-box')
   const aiEl = $('active-inner')
-  const abRect = abEl ? abEl.getBoundingClientRect() : null
-  const innerEstH = aiEl ? Math.min(h * 0.48, aiEl.scrollHeight || 0) : 108
-  const sheetH = Math.max(abRect ? abRect.height : 0, innerEstH)
-  const sheetTop = (activeProblemId || pickedCardId)
-    ? Math.max(h * 0.46, Math.min(h - 96, h - 28 - sheetH))
+  const aiRect = aiEl ? aiEl.getBoundingClientRect() : null
+  const sheetTop = (hasOpenCard && aiRect && aiRect.height > 10)
+    ? Math.max(h * 0.34, Math.min(h - 76, aiRect.top - sRectNow.top))
     : hudBottomTop
+
+  if (snapLayout) htmlEl.classList.remove('is-measuring-layout')
+
+  const uTop = hasOpenCard ? (topBarBottom + 10) : 14
+  const uBot = Math.max(uTop + 140, sheetTop - 12)
 
   return {
     w,
     h,
     isMobile: true,
     heroBottom,
+    topBarBottom,
     hudBottomTop,
     sheetTop,
     usableLeft: 12,
     usableRight: w - 12,
-    usableTop: 14,
-    usableBottom: Math.max(220, sheetTop - 10),
+    usableTop: uTop,
+    usableBottom: uBot,
     usableW: Math.max(200, w - 24),
-    usableH: Math.max(200, sheetTop - 24),
+    usableH: Math.max(140, uBot - uTop),
   }
 }
 
@@ -1014,7 +1044,9 @@ function solveFramingForPoints(pts, azDeg, elDeg, opts) {
       wantSpan = shortSide * opts.shortSideRatio
     } else {
       curSpan = Math.max(1, b.spanY)
-      wantSpan = opts.usableH * opts.heightRatio
+      const isSlenderChain = !L.isMobile && !opts.touchesHead && size3.y > 0.64 && (b.spanX / Math.max(1, b.spanY)) < 0.46
+      const targetHRatio = isSlenderChain ? 0.885 : opts.heightRatio
+      wantSpan = opts.usableH * targetHRatio
       const projectedWidthAtWant = b.spanX * (wantSpan / curSpan)
       const maxW = opts.usableW * (L.isMobile ? 0.86 : 0.88)
       if (projectedWidthAtWant > maxW) {
@@ -1033,40 +1065,45 @@ function solveFramingForPoints(pts, azDeg, elDeg, opts) {
       hideHeadForCleanCrop = false
 
       if (opts.touchesHead) {
-        // 头颈相关困扰：将 centerY 适度下移（保持点亮组底缘距底栏 >= 24px），在不压缩 68%–75% 饱满占比的前提下尽量完整纳入半透明颅骨基准
+        // 头颈相关困扰：保留石膏像面壳与颅顶，将 centerY 适度下移以完整露出石膏头像与颈部结构
         const minCenterForCrown = opts.topEdge + 18 + crownOffsetAboveMid
-        const maxCenterForBottom = opts.bottomEdge - 24 - wantSpan * 0.5
+        const maxCenterForBottom = opts.bottomEdge - 22 - wantSpan * 0.5
         if (centerY < minCenterForCrown) {
           centerY = Math.min(maxCenterForBottom, minCenterForCrown)
         }
-        const maxCrownOff = centerY - (opts.topEdge + 16)
+        const maxCrownOff = centerY - (opts.topEdge + 14)
         if (crownOffsetAboveMid > maxCrownOff && crownOffsetAboveMid > 1) {
-          const minAllowedSpan = opts.usableH * (L.isMobile ? 0.58 : 0.695)
+          const minAllowedSpan = opts.usableH * (L.isMobile ? 0.56 : 0.685)
           wantSpan = Math.max(Math.min(wantSpan, minAllowedSpan), wantSpan * (maxCrownOff / crownOffsetAboveMid))
         }
       } else {
-        // 非头颈困扰：检测是否会出现「头顶被裁一半」的脏裁切
+        // 非头颈困扰：长链推近时允许与困扰无关的头或小腿以下自然出画，若上缘切过头部则隐去半透明头面壳杜绝半截头脏裁切
         const estCrownY = centerY - crownOffsetAboveMid
         const estJawY = centerY - jawOffsetAboveMid
-        if (estCrownY < opts.topEdge + 18 && estJawY > opts.topEdge + 4) {
+        if (estCrownY < Math.max(18, opts.topEdge + 16) && estJawY > 0) {
           const neededCenter = opts.topEdge + 20 + crownOffsetAboveMid
-          const maxCenterForBottom = opts.bottomEdge - 32 - wantSpan * 0.5
-          if (neededCenter <= maxCenterForBottom) {
-            // 如骨盆前倾等长链：微调下移即可在 71.5% 饱满占比下 100% 完整保留头部（裁掉下方无关小腿踝部）
+          const maxCenterForBottom = opts.bottomEdge - 28 - wantSpan * 0.5
+          if (!isSlenderChain && neededCenter <= maxCenterForBottom) {
             centerY = neededCenter
           } else {
-            // 如圆肩等近景上躯干特写：自动隐去半透明雕塑面壳，仅留干净颈椎柱出画，彻底杜绝半截头影脏裁切
             hideHeadForCleanCrop = true
           }
         }
       }
 
-      // 若本困扰包含足底/小腿（minY < 0.08m），优先微调上移 centerY 以留出脚底净空，不牺牲 68%–75% 高度占比
+      // 若本困扰包含足底或踝部（minY < 0.08m），微调上移 centerY 留出脚底净空，与困扰无关的上半身自然从上缘出画
       if (box3.min.y < 0.09) {
         const maxCenterForSole = (opts.bottomEdge - 18) - soleOffsetBelowMid
-        const minCenterForTop = opts.topEdge + 24 + wantSpan * 0.5
+        const minCenterForTop = isSlenderChain
+          ? (opts.topEdge + 12 + wantSpan * 0.44)
+          : (opts.topEdge + 20 + wantSpan * 0.5)
         if (centerY > maxCenterForSole) {
           centerY = Math.max(minCenterForTop, maxCenterForSole)
+        }
+        const reCrownY = centerY - crownOffsetAboveMid
+        const reJawY = centerY - jawOffsetAboveMid
+        if (reCrownY < Math.max(18, opts.topEdge + 16) && reJawY > 0) {
+          hideHeadForCleanCrop = true
         }
       }
     }
@@ -1134,17 +1171,31 @@ function frameVitruvianDefault(instant = false) {
   flyToPose(pose, instant)
 }
 
-// 问题点亮取景：桌面端全部 46 条困扰统一推近至右侧可用区高度 71.5%（68%–75%），全身长链同样饱满且无半截头脏裁切
-function focusProblemCamera(prob, instant = false) {
-  if (!modelReady || !prob) return
+function collectProblemFramingPoints(prob) {
   const cardSet = new Set(prob.muscles)
   const touchesHead = prob.muscles.some((c) => c.startsWith('1-'))
+  const hasLowerChain = prob.muscles.some((c) => /^[567]-/.test(c))
+  const hasHipOrTrunk = prob.muscles.some((c) => /^[456]-/.test(c))
+  const hasFootIntrinsic = prob.muscles.includes('7-5') || prob.muscles.includes('7-2') || prob.muscles.includes('7-3') || prob.muscles.includes('7-4')
   const pts = []
   for (const b of bucketEntries) {
-    if (cardSet.has(b.card) && b.samplePts?.length) {
-      for (const p of b.samplePts) pts.push(p)
+    if (!cardSet.has(b.card) || !b.samplePts?.length) continue
+    for (const p of b.samplePts) {
+      // 长链含竖脊肌/多裂肌与下肢同亮（如骨盆前倾 P08、弯腰摸不到脚尖 F06）：取腰胸主肌腹（y <= 1.22m）聚焦取景，不让细长颈段肌腱拉远镜头
+      if (!touchesHead && hasLowerChain && (b.card === '4-4' || b.card === '4-5') && p.y > 1.22) continue
+      // 后链跨躯干与小腿肚（如 F06 弯腰摸不到脚尖）且不含踝足内在肌时，裁去跟腱最下端细尖，让腰臀大腿小腿主肌腹更饱满
+      if (!touchesHead && hasHipOrTrunk && !hasFootIntrinsic && prob.muscles.includes('4-4') && b.card === '7-1' && p.y < 0.22) continue
+      pts.push(p)
     }
   }
+  return pts
+}
+
+// 问题点亮取景：局部困扰占右侧可用区高度 71.5%，细长全身链条进一步推近至 88.5%（与困扰无关的头和小腿以下自然出画）
+function focusProblemCamera(prob, instant = false) {
+  if (!modelReady || !prob) return
+  const touchesHead = prob.muscles.some((c) => c.startsWith('1-'))
+  const pts = collectProblemFramingPoints(prob)
   if (!pts.length) return
 
   const L = getStageLayoutRects()
@@ -1160,7 +1211,7 @@ function focusProblemCamera(prob, instant = false) {
     bottomEdge: L.usableBottom,
     centerX: L.isMobile ? (L.w * 0.5) : (L.usableLeft + L.usableW * 0.5),
     centerY: L.usableTop + L.usableH * 0.50,
-    heightRatio: L.isMobile ? 0.650 : 0.715,
+    heightRatio: L.isMobile ? 0.680 : 0.715,
   })
   const prevClipped = headClippedByCrop
   headClippedByCrop = Boolean(pose.hideHeadForCleanCrop)
@@ -1183,8 +1234,9 @@ function focusPickedCardCamera(cid, instant = false) {
   if (!pts.length) return
 
   let az = anc?.az ?? -26
-  if (activeProblemId && cid === '5-1') az = -26
-  const el = cid === '4-7' ? 12 : 2.5
+  if (cid === '1-1') az = -44
+  else if (activeProblemId && cid === '5-1') az = -26
+  const el = cid === '4-7' ? 12 : (cid === '1-1' ? -3.5 : 2.5)
   const L = getStageLayoutRects()
 
   const pose = solveFramingForPoints(pts, az, el, {
@@ -1194,9 +1246,9 @@ function focusPickedCardCamera(cid, instant = false) {
     usableH: L.usableH,
     topEdge: L.usableTop,
     bottomEdge: L.usableBottom,
-    centerX: L.isMobile ? (L.w * 0.48) : (L.usableLeft + L.usableW * 0.49),
-    centerY: L.usableTop + L.usableH * 0.50,
-    shortSideRatio: L.isMobile ? 0.54 : 0.55,
+    centerX: L.isMobile ? (L.w * 0.44) : (L.usableLeft + L.usableW * 0.49),
+    centerY: L.isMobile ? (L.usableTop + L.usableH * 0.52) : (L.usableTop + L.usableH * 0.50),
+    shortSideRatio: L.isMobile ? (sheetMode === 'peek' ? 0.56 : 0.46) : 0.55,
   })
 
   // 检查单看上躯干近景时是否需要隐去半截雕塑头壳
@@ -1205,7 +1257,7 @@ function focusPickedCardCamera(cid, instant = false) {
   const cb = projectPointsBounds(crownPt, pose.az, pose.el, pose.dist, pose.target, pose.shiftX, pose.shiftY, L.w, L.h)
   const jb = projectPointsBounds(jawPt, pose.az, pose.el, pose.dist, pose.target, pose.shiftX, pose.shiftY, L.w, L.h)
   const prevClipped = headClippedByCrop
-  headClippedByCrop = !touchesHead && (cb.minY < L.usableTop + 16 && jb.maxY > L.usableTop + 4)
+  headClippedByCrop = !touchesHead && (cb.minY < Math.max(16, L.usableTop + 14) && jb.maxY > 0)
   if (prevClipped !== headClippedByCrop) {
     updateBucketTargets(instant)
   }
@@ -1339,14 +1391,22 @@ function computeBucketTargetState(b, litSet, focusCard, probCards, azDeg) {
   const isProb = probCards.size > 0
   const hasFocus = Boolean(focusCard)
   const touchesHead = [...probCards].some((c) => c.startsWith('1-')) || Boolean(pickedCardId && pickedCardId.startsWith('1-'))
-  const baseDefault = b.kind === 'bone'
+  const isStatueKind = b.kind === 'statue_face' || b.kind === 'statue_nape'
+  const baseDefault = (b.kind === 'bone' || b.kind === 'occiput_bone')
     ? p.boneDefault
-    : (b.kind === 'statue_face' ? p.statueFace : (b.layer === 'deep' ? p.muscleDeep : p.muscleSup))
+    : (isStatueKind ? p.statueFace : (b.layer === 'deep' ? p.muscleDeep : p.muscleSup))
 
-  if (b.kind === 'statue_face') {
+  if (isStatueKind) {
+    // 后枕表皮壳在头颈困扰、头颈单块肌群卡或头颈分区推近时退开，露出后枕与颈部；石膏正面面孔与颅顶保持平静哑光实体雕塑！
+    if (b.kind === 'statue_nape' && (touchesHead || activeRegionFocusId === 1)) {
+      return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0, cutaway: 0.0 }
+    }
     if (isProb || pickedCardId) {
-      if (touchesHead || headClippedByCrop) {
-        return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0 }
+      if (touchesHead) {
+        return { opacity: 1.0, tint: p.statueFace, emissive: EMISSIVE_NONE, sculpt: p.sculptFace, ghostRim: 0.0, cutaway: 0.0 }
+      }
+      if (headClippedByCrop) {
+        return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0, cutaway: 0.0 }
       }
       return {
         opacity: stageStyle === 'paper' ? 0.105 : 0.082,
@@ -1354,46 +1414,49 @@ function computeBucketTargetState(b, litSet, focusCard, probCards, azDeg) {
         emissive: EMISSIVE_NONE,
         sculpt: 0.30,
         ghostRim: stageStyle === 'paper' ? 0.20 : 0.40,
+        cutaway: 0.0,
       }
     }
+    if (activeRegionFocusId === 1) {
+      return { opacity: 1.0, tint: p.statueFace, emissive: EMISSIVE_NONE, sculpt: p.sculptFace, ghostRim: 0.0, cutaway: 0.0 }
+    }
     if (activeRegionFocusId && activeRegionFocusId !== 1 && headClippedByCrop) {
-      return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0 }
+      return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0, cutaway: 0.0 }
     }
     if (activeLayer === 'superficial') {
-      return { opacity: 1.0, tint: p.statueFace, emissive: EMISSIVE_NONE, sculpt: p.sculptFace, ghostRim: 0.0 }
+      return { opacity: 1.0, tint: p.statueFace, emissive: EMISSIVE_NONE, sculpt: p.sculptFace, ghostRim: 0.0, cutaway: 0.0 }
     }
     if (activeLayer === 'deep') {
-      return { opacity: 0.055, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.24, ghostRim: 0.42 }
+      return { opacity: 0.055, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.24, ghostRim: 0.42, cutaway: 0.0 }
     }
-    return { opacity: 0.04, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.22, ghostRim: 0.35 }
+    return { opacity: 0.04, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.22, ghostRim: 0.35, cutaway: 0.0 }
+  }
+
+  if (b.kind === 'occiput_bone') {
+    if (touchesHead || activeRegionFocusId === 1) {
+      return { opacity: 1.0, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: p.sculptBone, ghostRim: 0.0, cutaway: 0.0 }
+    }
+    return { opacity: 0.0, tint: p.boneDefault, emissive: EMISSIVE_NONE, sculpt: p.sculptBone, ghostRim: 0.0, cutaway: 0.0 }
   }
 
   if (b.kind === 'bone') {
     if (isProb || pickedCardId) {
       if (b.region === 1) {
         if (b.isCervicalBone) {
-          return { opacity: 1.0, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: p.sculptBone, ghostRim: 0.0 }
+          return { opacity: 1.0, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: p.sculptBone, ghostRim: 0.0, cutaway: 0.0 }
         }
-        if (!touchesHead) {
-          return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0 }
-        }
-        return { opacity: 0.36, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: 0.38, ghostRim: 0.14 }
+        // 头颈及全身困扰下均不再半透明渲染完整颅骨，彻底杜绝骷髅眼眶与骨缝暗影
+        return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0, cutaway: 0.0 }
       }
       const probTouchesArm = [...probCards].some((c) => c.startsWith('2-') || c.startsWith('3-')) || (pickedCardId && (pickedCardId.startsWith('2-') || pickedCardId.startsWith('3-')))
       if (b.region === 3 && !probTouchesArm) {
-        return { opacity: 0.22, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: 0.36, ghostRim: 0.12 }
+        return { opacity: 0.22, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: 0.36, ghostRim: 0.12, cutaway: 0.0 }
       }
       if (b.isOcc) {
-        // 胸廓肋骨对膈肌（4-1）半透明开窗，骨盆髋骨对盆底肌（4-7）与单看髂腰肌（5-1）半透明开窗，肩胛锁骨对单看胸小肌（2-3）或肩袖（2-6）半透明
+        // 胸廓肋骨对膈肌（4-1）轮廓开窗，骨盆髋骨对盆底肌（4-7）轮廓开窗，肩胛锁骨对单看胸小肌（2-3）或肩袖（2-6）轮廓开窗
         const activeOrFocus = (cid) => focusCard === cid || (!hasFocus && probCards.has(cid)) || pickedCardId === cid
-        if (b.region === 4 && activeOrFocus('4-1')) {
-          return { opacity: 0.28, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: 0.35, ghostRim: 0.15 }
-        }
-        if (b.region === 5 && activeOrFocus('4-7')) {
-          return { opacity: 0.26, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: 0.35, ghostRim: 0.15 }
-        }
-        if (b.region === 2 && (pickedCardId === '2-3' || pickedCardId === '2-6')) {
-          return { opacity: 0.38, tint: p.boneRef, emissive: EMISSIVE_NONE, sculpt: 0.38, ghostRim: 0.12 }
+        if ((b.region === 4 && activeOrFocus('4-1')) || (b.region === 5 && activeOrFocus('4-7')) || (b.region === 2 && (pickedCardId === '2-3' || pickedCardId === '2-6'))) {
+          return { opacity: 0.36, tint: p.cutawayInk, emissive: EMISSIVE_NONE, sculpt: 0.26, ghostRim: 0.16, cutaway: 0.85 }
         }
       }
       return {
@@ -1402,10 +1465,11 @@ function computeBucketTargetState(b, litSet, focusCard, probCards, azDeg) {
         emissive: EMISSIVE_NONE,
         sculpt: p.sculptBone,
         ghostRim: 0.0,
+        cutaway: 0.0,
       }
     }
-    if (b.region === 1 && !b.isCervicalBone && activeLayer === 'superficial') {
-      return { opacity: 0.0, tint: p.boneDefault, emissive: EMISSIVE_NONE, sculpt: p.sculptBone, ghostRim: 0.0 }
+    if (b.region === 1 && !b.isCervicalBone && (activeLayer === 'superficial' || activeRegionFocusId === 1)) {
+      return { opacity: 0.0, tint: p.boneDefault, emissive: EMISSIVE_NONE, sculpt: p.sculptBone, ghostRim: 0.0, cutaway: 0.0 }
     }
     return {
       opacity: activeLayer === 'deep' ? 0.98 : 1.0,
@@ -1413,6 +1477,7 @@ function computeBucketTargetState(b, litSet, focusCard, probCards, azDeg) {
       emissive: EMISSIVE_NONE,
       sculpt: p.sculptBone,
       ghostRim: 0.0,
+      cutaway: 0.0,
     }
   }
 
@@ -1422,7 +1487,7 @@ function computeBucketTargetState(b, litSet, focusCard, probCards, azDeg) {
     const isHero = Boolean(b.card) && b.card === focusCard
 
     if (isHero) {
-      return { opacity: 1.0, tint: p.hiPick, emissive: p.emPick, sculpt: 0.64, ghostRim: 0.0 }
+      return { opacity: 1.0, tint: p.hiPick, emissive: p.emPick, sculpt: 0.64, ghostRim: 0.0, cutaway: 0.0 }
     }
 
     if (isYetLit) {
@@ -1438,17 +1503,15 @@ function computeBucketTargetState(b, litSet, focusCard, probCards, azDeg) {
         (focusCard === '5-4' && (b.card === '5-2' || b.card === '5-3')) ||
         (focusCard === '7-3' && b.card === '7-1')
 
-      if (focusIsDeepUnderThis) {
-        return { opacity: 0.10, tint: p.hiDim, emissive: EMISSIVE_NONE, sculpt: 0.30, ghostRim: 0.45 }
-      }
-
-      if (shouldOpenNearSideCutawayWindow(b, probCards, focusCard, nearSide)) {
+      // 被开窗的浅层只留干净同色系石膏素描轮廓线与极淡同色影（uCutaway=1.0），不出现粉色皮；底下深层肌保持饱满实体陶土色！
+      if (focusIsDeepUnderThis || shouldOpenNearSideCutawayWindow(b, probCards, focusCard, nearSide)) {
         return {
-          opacity: hasFocus ? 0.16 : 0.24,
-          tint: hasFocus ? p.hiDim : p.hiGroup,
-          emissive: hasFocus ? EMISSIVE_NONE : p.emGroup,
-          sculpt: 0.48,
-          ghostRim: 0.35,
+          opacity: 0.36,
+          tint: p.cutawayInk,
+          emissive: EMISSIVE_NONE,
+          sculpt: 0.22,
+          ghostRim: 0.24,
+          cutaway: 1.0,
         }
       }
 
@@ -1458,14 +1521,15 @@ function computeBucketTargetState(b, litSet, focusCard, probCards, azDeg) {
         emissive: hasFocus ? p.emDim : p.emGroup,
         sculpt: 0.84,
         ghostRim: 0.0,
+        cutaway: 0.0,
       }
     }
 
-    const isHeadRegion = b.region === 1 && !touchesHead
+    const isHeadRegion = b.region === 1
     const baseGhostOp = stageStyle === 'paper' ? 0.092 : 0.075
     if (isHeadRegion) {
-      if (!b.card || headClippedByCrop) {
-        return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0 }
+      if (touchesHead || !b.card || headClippedByCrop) {
+        return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0, cutaway: 0.0 }
       }
       return {
         opacity: b.layer === 'superficial' ? (stageStyle === 'paper' ? 0.068 : 0.064) : 0.0,
@@ -1473,6 +1537,7 @@ function computeBucketTargetState(b, litSet, focusCard, probCards, azDeg) {
         emissive: EMISSIVE_NONE,
         sculpt: 0.24,
         ghostRim: stageStyle === 'paper' ? 0.18 : 0.36,
+        cutaway: 0.0,
       }
     }
     return {
@@ -1481,15 +1546,18 @@ function computeBucketTargetState(b, litSet, focusCard, probCards, azDeg) {
       emissive: EMISSIVE_NONE,
       sculpt: 0.26,
       ghostRim: stageStyle === 'paper' ? 0.30 : (b.layer === 'superficial' ? 0.65 : 0.18),
+      cutaway: 0.0,
     }
   }
 
   if (pickedCardId) {
     if (b.card === pickedCardId) {
-      return { opacity: 1.0, tint: p.hiPick, emissive: p.emPick, sculpt: 0.64, ghostRim: 0.0 }
+      return { opacity: 1.0, tint: p.hiPick, emissive: p.emPick, sculpt: 0.64, ghostRim: 0.0, cutaway: 0.0 }
     }
-    if (b.region === 1 && !touchesHead && (!b.card || headClippedByCrop)) {
-      return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0 }
+    if (b.region === 1 && (touchesHead || !b.card || headClippedByCrop)) {
+      if (!b.card || headClippedByCrop) {
+        return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0, cutaway: 0.0 }
+      }
     }
     const pickedIsDeep = bucketEntries.some((x) => x.card === pickedCardId && x.layer === 'deep')
     if (pickedIsDeep) {
@@ -1497,27 +1565,27 @@ function computeBucketTargetState(b, litSet, focusCard, probCards, azDeg) {
         b.layer === 'superficial' ||
         ((pickedCardId === '5-1' || pickedCardId === '4-1' || pickedCardId === '4-5' || pickedCardId === '4-6' || pickedCardId === '4-7') && (b.card === '4-2' || b.card === '4-3' || b.card === '4-4'))
       if (blocksDeepTarget) {
-        return { opacity: 0.07, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.25, ghostRim: 0.70 }
+        return { opacity: 0.34, tint: p.cutawayInk, emissive: EMISSIVE_NONE, sculpt: 0.22, ghostRim: 0.22, cutaway: 1.0 }
       }
-      return { opacity: 0.32, tint: p.ghost.clone().lerp(p.muscleDeep, 0.35), emissive: EMISSIVE_NONE, sculpt: 0.52, ghostRim: 0.22 }
+      return { opacity: 0.26, tint: p.ghost.clone().lerp(p.muscleDeep, 0.35), emissive: EMISSIVE_NONE, sculpt: 0.52, ghostRim: 0.22, cutaway: 0.0 }
     }
-    return { opacity: 0.22, tint: p.ghost.clone().lerp(p.muscleSup, 0.28), emissive: EMISSIVE_NONE, sculpt: 0.48, ghostRim: 0.28 }
+    return { opacity: 0.20, tint: p.ghost.clone().lerp(p.muscleSup, 0.28), emissive: EMISSIVE_NONE, sculpt: 0.48, ghostRim: 0.28, cutaway: 0.0 }
   }
 
   if (b.card && b.card === hoveredCardId) {
-    return { opacity: 1.0, tint: p.hiPick, emissive: p.emPick, sculpt: 0.72, ghostRim: 0.0 }
+    return { opacity: 1.0, tint: p.hiPick, emissive: p.emPick, sculpt: 0.72, ghostRim: 0.0, cutaway: 0.0 }
   }
   if (activeLayer === 'superficial') {
-    if (b.region === 1 && !b.card && headClippedByCrop) {
-      return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0 }
+    if (b.region === 1 && !b.card && (activeRegionFocusId === 1 || headClippedByCrop)) {
+      return { opacity: 0.0, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.2, ghostRim: 0.0, cutaway: 0.0 }
     }
-    return { opacity: 1.0, tint: baseDefault, emissive: EMISSIVE_NONE, sculpt: p.sculptMuscle, ghostRim: 0.0 }
+    return { opacity: 1.0, tint: baseDefault, emissive: EMISSIVE_NONE, sculpt: p.sculptMuscle, ghostRim: 0.0, cutaway: 0.0 }
   }
   if (activeLayer === 'deep') {
     if (b.layer === 'superficial') {
-      return { opacity: 0.075, tint: p.ghost, emissive: EMISSIVE_NONE, sculpt: 0.25, ghostRim: 0.70 }
+      return { opacity: 0.34, tint: p.cutawayInk, emissive: EMISSIVE_NONE, sculpt: 0.22, ghostRim: 0.22, cutaway: 1.0 }
     }
-    return { opacity: 1.0, tint: baseDefault, emissive: EMISSIVE_NONE, sculpt: p.sculptMuscle, ghostRim: 0.0 }
+    return { opacity: 1.0, tint: baseDefault, emissive: EMISSIVE_NONE, sculpt: p.sculptMuscle, ghostRim: 0.0, cutaway: 0.0 }
   }
   return {
     opacity: b.layer === 'superficial' ? 0.05 : 0.015,
@@ -1525,6 +1593,7 @@ function computeBucketTargetState(b, litSet, focusCard, probCards, azDeg) {
     emissive: EMISSIVE_NONE,
     sculpt: 0.22,
     ghostRim: stageStyle === 'paper' ? 0.3 : (b.layer === 'superficial' ? 0.75 : 0.15),
+    cutaway: 0.0,
   }
 }
 
@@ -1547,6 +1616,7 @@ function updateBucketTargets(instant = false) {
     b.tgtEmissive.copy(tgt.emissive)
     b.tgtSculpt = tgt.sculpt
     b.tgtGhostRim = tgt.ghostRim
+    b.tgtCutaway = tgt.cutaway ?? 0.0
 
     if (instant || reducedMotion || IS_STILL) {
       b.curOpacity = b.tgtOpacity
@@ -1554,11 +1624,13 @@ function updateBucketTargets(instant = false) {
       b.curEmissive.copy(b.tgtEmissive)
       b.curSculpt = b.tgtSculpt
       b.curGhostRim = b.tgtGhostRim
+      b.curCutaway = b.tgtCutaway
       b.fromOpacity = b.tgtOpacity
       b.fromTint.copy(b.tgtTint)
       b.fromEmissive.copy(b.tgtEmissive)
       b.fromSculpt = b.tgtSculpt
       b.fromGhostRim = b.tgtGhostRim
+      b.fromCutaway = b.tgtCutaway
       b.animElapsed = 1
       commitBucketMaterial(b)
     } else {
@@ -1567,6 +1639,7 @@ function updateBucketTargets(instant = false) {
       b.fromEmissive.copy(b.curEmissive)
       b.fromSculpt = b.curSculpt
       b.fromGhostRim = b.curGhostRim
+      b.fromCutaway = b.curCutaway ?? 0.0
       b.animDur = b.tgtEmissive.r > b.fromEmissive.r ? 0.20 : 0.16
       b.animGrow = b.tgtEmissive.r > b.fromEmissive.r
       b.animElapsed = 0
@@ -1589,9 +1662,10 @@ function commitBucketMaterial(b) {
   b.uniforms.uEmissive.value.copy(b.curEmissive)
   b.uniforms.uSculpt.value = b.curSculpt
   b.uniforms.uGhostRim.value = b.curGhostRim
+  b.uniforms.uCutaway.value = isTrans ? (b.curCutaway ?? 0.0) : 0.0
 
   b.mesh.visible = vis
-  b.mesh.renderOrder = !isTrans ? 1 : (b.kind === 'bone' ? 2 : (b.layer === 'deep' ? 3 : 4))
+  b.mesh.renderOrder = !isTrans ? 1 : ((b.kind === 'bone' || b.kind === 'occiput_bone') ? 2 : (b.layer === 'deep' ? 3 : 4))
 }
 
 function pickFacingAnchorPoint(cid, azOverride = null) {
@@ -1608,6 +1682,12 @@ function pickFacingAnchorPoint(cid, azOverride = null) {
   }
   if (!camera) return ptR
   return camera.position.distanceToSquared(ptR) <= camera.position.distanceToSquared(ptL) ? ptR : ptL
+}
+
+function rectOverlapArea(aLeft, aTop, aRight, aBottom, bLeft, bTop, bRight, bBottom) {
+  const ox = Math.max(0, Math.min(aRight, bRight) - Math.max(aLeft, bLeft))
+  const oy = Math.max(0, Math.min(aBottom, bBottom) - Math.max(aTop, bTop))
+  return ox * oy
 }
 
 function updateCalloutOverlay() {
@@ -1633,38 +1713,114 @@ function updateCalloutOverlay() {
     return
   }
 
-  const ax = (proj.x * 0.5 + 0.5) * sw
-  const ay = (-proj.y * 0.5 + 0.5) * sh
+  const baseAx = (proj.x * 0.5 + 0.5) * sw
+  const baseAy = (-proj.y * 0.5 + 0.5) * sh
+  const isMobile = sw <= 820
 
   const m = muscleMap[targetCid]
-  const { label, extraNote } = parseMuscleDisplay(m)
-  $('callout-name').textContent = label
-  $('callout-sub').textContent = extraNote || ''
+  const { label, compactShort, extraNote } = parseMuscleDisplay(m)
+  // 手机端单块选中时底卡已完整列出标题与细分肌束，浮标使用简洁名称并放到肌肉外侧，绝不压住被选中肌肉
+  const displayTitle = (isMobile && pickedCardId) ? `${m.common.zh} · ${compactShort}` : label
+  const showSub = !isMobile && Boolean(extraNote)
+  $('callout-name').textContent = displayTitle
+  $('callout-sub').textContent = showSub ? extraNote : ''
+
+  // 计算目标肌群在屏幕上的真实二维包围盒与轮廓采样点，确保引线标签摆在肌肉旁边零遮挡
+  let mMinX = baseAx - 12, mMaxX = baseAx + 12, mMinY = baseAy - 12, mMaxY = baseAy + 12
+  const screenSamples = []
+  const tmp = new THREE.Vector3()
+  const nearSide = currentAzimuthDeg() <= 0 ? 'r' : 'l'
+  for (const b of bucketEntries) {
+    if (b.card !== targetCid || !b.samplePts?.length) continue
+    const isNear = b.side === 'b' || b.side === nearSide
+    for (const p of b.samplePts) {
+      tmp.copy(p).project(camera)
+      if (tmp.z > 1 || tmp.z < -1) continue
+      const sx = (tmp.x * 0.5 + 0.5) * sw
+      const sy = (-tmp.y * 0.5 + 0.5) * sh
+      if (sx < mMinX) mMinX = sx
+      if (sx > mMaxX) mMaxX = sx
+      if (sy < mMinY) mMinY = sy
+      if (sy > mMaxY) mMaxY = sy
+      if (isNear) screenSamples.push([sx, sy])
+    }
+  }
 
   const pill = $('callout-pill')
-  const isMobile = sw <= 820
-  const pillW = Math.min(isMobile ? 196 : 256, Math.max(148, label.length * (isMobile ? 12.2 : 13.8) + 26))
-  const pillH = extraNote ? (isMobile ? 44 : 50) : (isMobile ? 30 : 34)
+  const sRect = shell.getBoundingClientRect()
+  const measuredRect = pill.getBoundingClientRect()
+  const estW = Math.min(isMobile ? 184 : 256, Math.max(isMobile ? 116 : 148, displayTitle.length * (isMobile ? 12.0 : 13.8) + 24))
+  const pillW = measuredRect.width > 40 ? Math.min(isMobile ? 196 : 264, measuredRect.width) : estW
+  const pillH = measuredRect.height > 18 ? measuredRect.height : (showSub ? 50 : (isMobile ? 29 : 34))
 
   const L = getStageLayoutRects()
-  const safeLeft = isMobile ? 14 : (L.panelRight + 16)
-  const safeRight = sw - 16
-  const safeTop = isMobile ? 16 : 22
-  const safeBottom = isMobile ? Math.max(120, L.usableBottom - 6) : Math.max(120, L.usableBottom - 10)
+  const safeLeft = isMobile ? 12 : (L.panelRight + 16)
+  const safeRight = sw - 12
+  const safeTop = isMobile ? Math.max(14, L.usableTop + 2) : 22
+  const safeBottom = isMobile ? Math.max(safeTop + pillH + 12, L.usableBottom - 4) : Math.max(120, L.usableBottom - 10)
 
-  const goRight = (ax + 56 + pillW <= safeRight) || (ax - 56 - pillW < safeLeft)
-  const dir = goRight ? 1 : -1
+  const gap = isMobile ? 14 : 20
+  const mMidX = (mMinX + mMaxX) * 0.5
+  const mMidY = (mMinY + mMaxY) * 0.5
+  const candidates = [
+    { left: mMaxX + gap, top: baseAy - pillH * 0.5 },
+    { left: mMinX - gap - pillW, top: baseAy - pillH * 0.5 },
+    { left: mMaxX + gap * 0.7, top: mMinY - gap - pillH },
+    { left: mMinX - gap * 0.7 - pillW, top: mMinY - gap - pillH },
+    { left: mMidX - pillW * 0.5, top: mMinY - gap - pillH },
+    { left: mMidX - pillW * 0.5, top: mMaxY + gap },
+    { left: safeRight - pillW, top: safeTop },
+    { left: safeLeft, top: safeTop },
+  ]
 
-  const elbowX = THREE.MathUtils.clamp(ax + dir * (isMobile ? 26 : 38), safeLeft + 8, safeRight - 8)
-  const elbowY = THREE.MathUtils.clamp(ay - (isMobile ? 22 : 28), safeTop + pillH * 0.5, safeBottom - pillH * 0.5)
-  const endX = THREE.MathUtils.clamp(elbowX + dir * (isMobile ? 16 : 26), safeLeft + 10, safeRight - 10)
+  let best = null
+  for (const c of candidates) {
+    const cl = THREE.MathUtils.clamp(c.left, safeLeft, Math.max(safeLeft, safeRight - pillW))
+    const ct = THREE.MathUtils.clamp(c.top, safeTop, Math.max(safeTop, safeBottom - pillH))
+    const overlap = rectOverlapArea(cl - 3, ct - 3, cl + pillW + 3, ct + pillH + 3, mMinX, mMinY, mMaxX, mMaxY)
+    const dist = Math.hypot((cl + pillW * 0.5) - baseAx, (ct + pillH * 0.5) - baseAy)
+    const score = overlap * 1000 + dist
+    if (!best || score < best.score) {
+      best = { left: cl, top: ct, score }
+    }
+  }
 
-  let pillLeft = dir > 0 ? endX + 4 : endX - pillW - 4
-  pillLeft = THREE.MathUtils.clamp(pillLeft, safeLeft, safeRight - pillW)
-  const pillTop = THREE.MathUtils.clamp(elbowY - pillH * 0.5, safeTop, safeBottom - pillH)
+  const pillLeft = best.left
+  const pillTop = best.top
+  const pillCx = pillLeft + pillW * 0.5
+  const pillCy = pillTop + pillH * 0.5
 
-  const lineEndX = dir > 0 ? pillLeft : pillLeft + pillW
-  const lineEndY = pillTop + pillH * 0.5
+  // 从肌肉靠近标签一侧的表面采样点引出折线，避免引线横穿整块肌肉
+  let ax = baseAx
+  let ay = baseAy
+  if (screenSamples.length > 0) {
+    let bestD = Infinity
+    for (const [sx, sy] of screenSamples) {
+      const d = Math.hypot(sx - pillCx, sy - pillCy)
+      if (d < bestD) {
+        bestD = d
+        ax = sx
+        ay = sy
+      }
+    }
+  }
+
+  let lineEndX = pillCx
+  let lineEndY = pillCy
+  if (pillLeft >= ax) {
+    lineEndX = pillLeft
+    lineEndY = THREE.MathUtils.clamp(ay, pillTop + 8, pillTop + pillH - 8)
+  } else if (pillLeft + pillW <= ax) {
+    lineEndX = pillLeft + pillW
+    lineEndY = THREE.MathUtils.clamp(ay, pillTop + 8, pillTop + pillH - 8)
+  } else if (pillTop + pillH <= ay) {
+    lineEndX = THREE.MathUtils.clamp(ax, pillLeft + 14, pillLeft + pillW - 14)
+    lineEndY = pillTop + pillH
+  } else {
+    lineEndX = THREE.MathUtils.clamp(ax, pillLeft + 14, pillLeft + pillW - 14)
+    lineEndY = pillTop
+  }
+  const elbowX = (ax + lineEndX) * 0.5
 
   $('callout-dot').setAttribute('cx', ax.toFixed(1))
   $('callout-dot').setAttribute('cy', ay.toFixed(1))
@@ -1777,6 +1933,7 @@ function stepSimulation(dtSec) {
     b.curEmissive.copy(b.fromEmissive).lerp(b.tgtEmissive, k)
     b.curSculpt = b.fromSculpt + (b.tgtSculpt - b.fromSculpt) * k
     b.curGhostRim = b.fromGhostRim + (b.tgtGhostRim - b.fromGhostRim) * k
+    b.curCutaway = (b.fromCutaway ?? 0.0) + ((b.tgtCutaway ?? 0.0) - (b.fromCutaway ?? 0.0)) * k
     commitBucketMaterial(b)
     if (b.animElapsed < 1) active = true
   }
@@ -1852,11 +2009,18 @@ function syncUrlState() {
 }
 
 // ---------- 46 困扰 + 7 分区 + 34 肌群卡完整导航与键盘无障碍 ----------
+function syncHotRowScrollFade() {
+  const hotWrap = $('hot-row')
+  if (!hotWrap) return
+  const atEnd = hotWrap.scrollWidth <= hotWrap.clientWidth + 4 || (hotWrap.scrollLeft + hotWrap.clientWidth >= hotWrap.scrollWidth - 5)
+  hotWrap.dataset.atEnd = String(atEnd)
+}
+
 function renderHotAndAllChips() {
   const hotWrap = $('hot-row')
   const hotList = HOT_IDS.map((id) => problemMap[id]).filter(Boolean)
 
-  const hotBtns = hotList.map((p) => makeProblemChip(p))
+  const hotBtns = hotList.map((p) => makeProblemChip(p, false))
   const moreBtn = document.createElement('button')
   moreBtn.type = 'button'
   moreBtn.className = 'more-chip'
@@ -1866,6 +2030,7 @@ function renderHotAndAllChips() {
   moreBtn.innerHTML = `<span>全部 46 个问题</span><span class="more-caret" aria-hidden="true">▸</span>`
   moreBtn.addEventListener('click', () => setDrawerOpen(!drawerOpen))
   hotWrap.replaceChildren(...hotBtns, moreBtn)
+  requestAnimationFrame(syncHotRowScrollFade)
 
   renderCategoryTabs()
   renderRegionChips()
@@ -1873,13 +2038,13 @@ function renderHotAndAllChips() {
   renderFallbackRegions()
 }
 
-function makeProblemChip(p) {
+function makeProblemChip(p, useFullTitle = false) {
   const btn = document.createElement('button')
   btn.type = 'button'
   btn.className = 'p-chip'
   btn.dataset.pid = p.id
   btn.setAttribute('aria-pressed', String(p.id === activeProblemId))
-  btn.textContent = shortProblemTitle(p)
+  btn.textContent = useFullTitle ? p.title.zh : shortProblemTitle(p)
   btn.addEventListener('click', () => {
     if (activeProblemId === p.id) resetToFullBody(false)
     else selectProblem(p.id, false)
@@ -2050,7 +2215,7 @@ function renderDrawerChips() {
   const wrap = $('all-chips')
   const { problems: pList, muscles: mList } = getFilteredDrawerItems()
   const nodes = [
-    ...pList.map((p) => makeProblemChip(p)),
+    ...pList.map((p) => makeProblemChip(p, true)),
     ...mList.map((m) => makeMuscleChip(m)),
   ]
   if (!nodes.length) {
@@ -2081,6 +2246,12 @@ function setDrawerOpen(open) {
   if (toggle) toggle.setAttribute('aria-expanded', String(open))
   const navBtn = $('focus-filter-btn')
   if (navBtn) navBtn.setAttribute('aria-expanded', String(open))
+  const swBtn = $('ap-switch')
+  if (swBtn) swBtn.setAttribute('aria-expanded', String(open))
+  if (modelReady && window.innerWidth <= 820 && !userMovedView && (activeProblemId || pickedCardId)) {
+    if (pickedCardId) focusPickedCardCamera(pickedCardId, false)
+    else if (activeProblemId) focusProblemCamera(problemMap[activeProblemId], false)
+  }
 }
 
 function setMobileSheetMode(mode, adjustCam = true) {
@@ -2475,12 +2646,39 @@ function bindUI() {
   })
 
   $('focus-filter-btn').addEventListener('click', () => {
-    if ((activeProblemId || pickedCardId) && window.innerWidth <= 820) {
-      resetToFullBody(false)
-    }
     setDrawerOpen(true)
     setTimeout(() => $('problem-search').focus(), 60)
   })
+
+  $('ap-switch').addEventListener('click', () => {
+    const nextOpen = !drawerOpen
+    setDrawerOpen(nextOpen)
+    if (nextOpen) {
+      setTimeout(() => $('problem-search').focus(), 60)
+    }
+  })
+
+  $('hot-row').addEventListener('scroll', syncHotRowScrollFade, { passive: true })
+  window.addEventListener('resize', syncHotRowScrollFade, { passive: true })
+
+  // 手机端底卡与顶栏高度动态变化时（如上拉下拉底卡或展开收起抽屉），自动重调镜头保持被选结构完整处于可见区内
+  if (window.ResizeObserver) {
+    let lastSheetTop = 0
+    let lastTopBarBottom = 0
+    const ro = new ResizeObserver(() => {
+      if (!modelReady || window.innerWidth > 820 || userMovedView) return
+      if (!activeProblemId && !pickedCardId) return
+      const L = getStageLayoutRects()
+      if (Math.abs(L.sheetTop - lastSheetTop) > 6 || Math.abs((L.topBarBottom || 0) - lastTopBarBottom) > 6) {
+        lastSheetTop = L.sheetTop
+        lastTopBarBottom = L.topBarBottom || 0
+        if (pickedCardId) focusPickedCardCamera(pickedCardId, IS_STILL || reducedMotion)
+        else if (activeProblemId) focusProblemCamera(problemMap[activeProblemId], IS_STILL || reducedMotion)
+      }
+    })
+    ro.observe($('active-inner'))
+    ro.observe($('problem-bar'))
+  }
 
   $('problem-search').addEventListener('input', (e) => {
     searchQuery = e.target.value
@@ -2938,12 +3136,15 @@ async function boot() {
       curEmissive: EMISSIVE_NONE.clone(),
       tgtEmissive: EMISSIVE_NONE.clone(),
       fromEmissive: EMISSIVE_NONE.clone(),
-      curSculpt: kind === 'bone' ? 0.42 : (kind === 'statue_face' ? 0.58 : 0.84),
-      tgtSculpt: kind === 'bone' ? 0.42 : (kind === 'statue_face' ? 0.58 : 0.84),
-      fromSculpt: kind === 'bone' ? 0.42 : (kind === 'statue_face' ? 0.58 : 0.84),
+      curSculpt: (kind === 'bone' || kind === 'occiput_bone') ? 0.42 : ((kind === 'statue_face' || kind === 'statue_nape') ? 0.58 : 0.84),
+      tgtSculpt: (kind === 'bone' || kind === 'occiput_bone') ? 0.42 : ((kind === 'statue_face' || kind === 'statue_nape') ? 0.58 : 0.84),
+      fromSculpt: (kind === 'bone' || kind === 'occiput_bone') ? 0.42 : ((kind === 'statue_face' || kind === 'statue_nape') ? 0.58 : 0.84),
       curGhostRim: 0,
       tgtGhostRim: 0,
       fromGhostRim: 0,
+      curCutaway: 0,
+      tgtCutaway: 0,
+      fromCutaway: 0,
       animDur: 0.16,
       animGrow: false,
       animElapsed: 1,
@@ -3039,20 +3240,18 @@ async function boot() {
 
     let litBounds = null
     if (activeProblemId && problemMap[activeProblemId]) {
-      const cSet = new Set(problemMap[activeProblemId].muscles)
+      const prob = problemMap[activeProblemId]
+      const fPts = collectProblemFramingPoints(prob)
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
       const tmp = new THREE.Vector3()
-      for (const b of bucketEntries) {
-        if (!cSet.has(b.card) || !b.samplePts) continue
-        for (const p of b.samplePts) {
-          tmp.copy(p).project(camera)
-          const px = (tmp.x * 0.5 + 0.5) * L.w
-          const py = (-tmp.y * 0.5 + 0.5) * L.h
-          if (px < minX) minX = px
-          if (px > maxX) maxX = px
-          if (py < minY) minY = py
-          if (py > maxY) maxY = py
-        }
+      for (const p of fPts) {
+        tmp.copy(p).project(camera)
+        const px = (tmp.x * 0.5 + 0.5) * L.w
+        const py = (-tmp.y * 0.5 + 0.5) * L.h
+        if (px < minX) minX = px
+        if (px > maxX) maxX = px
+        if (py < minY) minY = py
+        if (py > maxY) maxY = py
       }
       if (minX < Infinity) {
         litBounds = {
@@ -3091,6 +3290,11 @@ async function boot() {
         }
       }
       const pillRect = $('callout-pill').getBoundingClientRect()
+      const cLeft = pillRect.left - sRect.left
+      const cRight = pillRect.right - sRect.left
+      const cTop = pillRect.top - sRect.top
+      const cBottom = pillRect.bottom - sRect.top
+      const calloutOverlapArea = rectOverlapArea(cLeft, cTop, cRight, cBottom, minX, minY, maxX, maxY)
       const shortSide = Math.min(L.usableW, L.usableH)
       const majorSpan = Math.max(maxX - minX, maxY - minY)
       pickedBounds = {
@@ -3103,14 +3307,18 @@ async function boot() {
         shortSidePx: +shortSide.toFixed(1),
         heightRatioOfShortSidePct: +(((maxY - minY) / shortSide) * 100).toFixed(1),
         majorRatioOfShortSidePct: +((majorSpan / shortSide) * 100).toFixed(1),
+        clearOfTopPx: +(minY - L.usableTop).toFixed(1),
         clearOfPanelPx: +(minX - (L.isMobile ? 0 : L.panelRight)).toFixed(1),
         clearOfSheetPx: +(L.usableBottom - maxY).toFixed(1),
-        calloutLeftRelStage: +(pillRect.left - sRect.left).toFixed(1),
-        calloutRightRelStage: +(pillRect.right - sRect.left).toFixed(1),
-        calloutTopRelStage: +(pillRect.top - sRect.top).toFixed(1),
-        calloutBottomRelStage: +(pillRect.bottom - sRect.top).toFixed(1),
-        calloutClearOfPanelPx: +((pillRect.left - sRect.left) - (L.isMobile ? 0 : L.panelRight)).toFixed(1),
-        calloutInsideRightPx: +(L.w - (pillRect.right - sRect.left)).toFixed(1),
+        realClearOfSheetPx: L.isMobile ? +(L.sheetTop - maxY).toFixed(1) : +(L.usableBottom - maxY).toFixed(1),
+        calloutLeftRelStage: +cLeft.toFixed(1),
+        calloutRightRelStage: +cRight.toFixed(1),
+        calloutTopRelStage: +cTop.toFixed(1),
+        calloutBottomRelStage: +cBottom.toFixed(1),
+        calloutClearOfPanelPx: +(cLeft - (L.isMobile ? 0 : L.panelRight)).toFixed(1),
+        calloutInsideRightPx: +(L.w - cRight).toFixed(1),
+        calloutClearOfSheetPx: L.isMobile ? +(L.sheetTop - cBottom).toFixed(1) : +(L.usableBottom - cBottom).toFixed(1),
+        calloutOverlapMusclePx2: +calloutOverlapArea.toFixed(1),
       }
     }
 

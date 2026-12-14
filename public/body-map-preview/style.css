@@ -844,6 +844,17 @@ body.has-picked-card .coral-dot {
   gap: 10px;
 }
 
+.ap-head-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ap-switch-btn {
+  display: none;
+}
+
 .ap-kicker {
   display: block;
   font-size: 11.5px;
@@ -1476,23 +1487,49 @@ body.has-picked-card .coral-dot {
     flex-wrap: nowrap;
     overflow-x: auto;
     padding-bottom: 2px;
+    padding-right: 10px;
     scrollbar-width: none;
+  }
+  .hot-row:not([data-at-end="true"]) {
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 36px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 36px), transparent 100%);
   }
   .hot-row::-webkit-scrollbar {
     display: none;
   }
   body.has-active-problem .problem-bar,
   body.has-picked-card .problem-bar {
-    display: none;
+    margin-top: 0;
+    padding: 6px 8px;
+    border-radius: 15px;
+  }
+  body.has-active-problem .all-chips,
+  body.has-picked-card .all-chips {
+    max-height: 156px;
+  }
+
+  .ap-switch-btn {
+    display: inline-flex;
+    align-items: center;
   }
 
   .active-box[data-open="true"] {
     margin-top: auto;
   }
   .active-box[data-open="true"] .active-inner {
-    padding: 6px 10px 10px;
+    padding: 5px 10px 10px;
     border-radius: 18px;
+    max-height: min(41vh, 336px);
     scrollbar-width: none;
+  }
+  .active-box[data-open="true"][data-sheet="peek"] .active-inner {
+    max-height: 116px;
+  }
+  body.has-picked-card .active-box[data-sheet="expanded"] .ap-caption {
+    display: none;
+  }
+  body.has-picked-card .active-box[data-sheet="expanded"] .ap-muscles {
+    flex-wrap: nowrap;
   }
   .active-box[data-open="true"] .active-inner::-webkit-scrollbar {
     display: none;
@@ -1624,6 +1661,7 @@ body.has-picked-card .coral-dot {
 }
 
 html.is-still *, html.is-still *::before, html.is-still *::after,
+html.is-measuring-layout *, html.is-measuring-layout *::before, html.is-measuring-layout *::after,
 html.is-reduced-motion *, html.is-reduced-motion *::before, html.is-reduced-motion *::after {
   transition: none !important;
   animation: none !important;
