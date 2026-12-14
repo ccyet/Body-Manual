@@ -1,17 +1,18 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta name="robots" content="noindex">
 <meta charset="utf-8">
+<meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>结构查看器（小样）· 身体问题索引</title>
-  <script type="module" crossorigin src="./assets/index-CluV7pWX.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-2z7THvY4.css">
+  <script type="module" crossorigin src="./assets/index-Bp5XoCRS.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-D2asi2mC.css">
 </head>
 <body>
 <canvas id="stage" tabindex="0" aria-label="三维人体结构"></canvas>
 
 <header class="top">
+  <a id="home" href="../">← 身体问题索引</a>
   <p class="eyebrow"><span class="dot"></span><span id="region"></span></p>
   <h1 id="title"></h1>
   <ul id="legend"></ul>
@@ -26,6 +27,7 @@
 </nav>
 
 <aside id="card" hidden>
+  <button type="button" id="c-close"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
   <p class="kind" id="c-kind"></p>
   <h2 id="c-main"></h2>
   <p class="common" id="c-common"></p>
@@ -39,6 +41,7 @@
   <p class="status" id="c-status"></p>
   <div class="actions">
     <button type="button" id="hide-one"></button>
+    <a id="c-open" hidden></a>
   </div>
 </aside>
 

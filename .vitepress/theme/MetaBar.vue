@@ -9,7 +9,7 @@ const LEVEL: Record<string, string> = {
   A: '系统综述、荟萃分析或临床指南',
   B: '随机对照试验',
   C: '观察性研究、肌电或生物力学研究',
-  D: '教科书或专家意见',
+  D: '教科书、专家意见、范围综述或叙述性综述',
 }
 const fm = computed(() => frontmatter.value)
 const id = computed(() => String(fm.value.id ?? ''))
@@ -19,7 +19,7 @@ const links = (ids: unknown) =>
   (Array.isArray(ids) ? ids : []).map((x) => ({ id: String(x), ...(idmap.value[String(x)] ?? {}) })).filter((x) => x.link)
 const muscles = computed(() => links(fm.value.related_muscles))
 const problems = computed(() => links(fm.value.related_problems))
-const shortTitle = (t: string) => t.split('、')[0]
+const shortTitle = (t: string) => t.split(/[、，]/)[0]
 </script>
 
 <template>
@@ -31,13 +31,13 @@ const shortTitle = (t: string) => t.split('、')[0]
     <div v-if="level" class="meta-row">
       <span class="meta-key">证据等级</span>
       <a class="meta-val level" :href="withBase('/阅读说明#证据等级')">
-        <b>{{ level }}</b><span v-if="LEVEL[level]" class="meta-note">　主要结论所依据的最高等级：{{ LEVEL[level] }}</span>
+        <b>{{ level }}</b><span v-if="LEVEL[level]" class="meta-note">　主要结论所依据的最高等级：{{ LEVEL[level] }}</span><span class="meta-more">分级标准 ›</span>
       </a>
     </div>
     <div v-if="muscles.length" class="meta-row">
       <span class="meta-key">涉及肌群</span>
       <span class="meta-val chips">
-        <a v-for="m in muscles" :key="m.id" class="chip" :href="withBase(m.link)">{{ m.formal || m.title }}</a>
+        <a v-for="m in muscles" :key="m.id" class="chip" :href="withBase(m.link)">{{ m.label || m.title }}</a>
       </span>
     </div>
     <div v-if="problems.length" class="meta-row">

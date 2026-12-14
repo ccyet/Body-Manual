@@ -1,11 +1,13 @@
 import DefaultTheme from 'vitepress/theme-without-fonts'
-import { h, nextTick, onMounted, watch } from 'vue'
-import { useRoute } from 'vitepress'
+import { h, nextTick, onMounted, onUnmounted, provide, watch } from 'vue'
+import { useData, useRoute } from 'vitepress'
 import mediumZoom from 'medium-zoom'
 import MetaBar from './MetaBar.vue'
 import DocNote from './DocNote.vue'
 import HomeSearch from './HomeSearch.vue'
 import HomeHot from './HomeHot.vue'
+import NotFound from './NotFound.vue'
+import { onDocClick, pageEnter, revealHashTarget, warmSearch } from './interactions'
 import 'lxgw-wenkai-webfont/lxgwwenkai-regular.css'
 import './custom.css'
 
@@ -16,15 +18,55 @@ export default {
       'doc-footer-before': () => h(DocNote),
       'home-hero-actions-after': () => h(HomeSearch),
       'home-features-after': () => h(HomeHot),
+      'not-found': () => h(NotFound),
     }),
   enhanceApp({ app }) {
     app.component('MetaBar', MetaBar)
   },
   setup() {
-    // 正文图片点开放大（手机上看标注小字）
     const route = useRoute()
+    const { isDark } = useData()
+
+    // 深浅色切换：整页交叉淡入，不是一下子翻过去；浏览器不支持或开了「减少动态效果」时直接切
+    provide('toggle-appearance', async () => {
+      const flip = () => { isDark.value = !isDark.value }
+      const vt = (document as any).startViewTransition
+      if (!vt || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return flip()
+      await vt.call(document, async () => { flip(); await nextTick() }).ready
+    })
+
+    // 正文图片点开放大（手机上看标注小字）
     let z: ReturnType<typeof mediumZoom> | null = null
-    onMounted(() => { z = mediumZoom('.vp-doc img', { background: 'rgba(10,10,10,0.92)', margin: 16 }) })
-    watch(() => route.path, () => nextTick(() => { z?.detach(); z?.attach('.vp-doc img') }))
+    const warmOnIntent = (e: Event) => {
+      if ((e.target as HTMLElement | null)?.closest?.('.VPNavBarSearch, .home-search')) warmSearch()
+    }
+    const onHash = () => revealHashTarget()
+    onMounted(() => {
+      z = mediumZoom('.vp-doc img', { background: 'rgba(10,10,10,0.92)', margin: 16 })
+      document.addEventListener('click', onDocClick, true)
+      document.addEventListener('pointerover', warmOnIntent, { passive: true })
+      document.addEventListener('touchstart', warmOnIntent, { passive: true })
+      document.addEventListener('focusin', warmOnIntent)
+      window.addEventListener('hashchange', onHash)
+      // 首页的主要动作就是搜：空闲时先取好索引
+      if (route.path.replace(/index\.html$/, '').endsWith('/body-asymmetry-guide/') || document.querySelector('.home-search')) {
+        ;((window as any).requestIdleCallback ?? ((f: () => void) => setTimeout(f, 1200)))(() => warmSearch())
+      }
+      nextTick(() => revealHashTarget())
+    })
+    onUnmounted(() => {
+      document.removeEventListener('click', onDocClick, true)
+      document.removeEventListener('pointerover', warmOnIntent)
+      document.removeEventListener('touchstart', warmOnIntent)
+      document.removeEventListener('focusin', warmOnIntent)
+      window.removeEventListener('hashchange', onHash)
+    })
+    watch(() => route.path, () => nextTick(() => {
+      z?.detach(); z?.attach('.vp-doc img')
+      pageEnter()
+      // 等 VitePress 自己滚到锚点后再提示落点
+      setTimeout(() => revealHashTarget(), 60)
+    }))
+    watch(() => route.hash, () => nextTick(() => revealHashTarget()))
   },
 }

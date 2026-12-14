@@ -17,7 +17,7 @@ import {
 import { useFocusTrap } from '@vueuse/integrations/useFocusTrap'
 import Mark from 'mark.js/src/vanilla.js'
 import MiniSearch, { type SearchResult } from 'minisearch'
-import { dataSymbol, inBrowser, useData, useRouter } from 'vitepress'
+import { dataSymbol, inBrowser, useData, useRouter, withBase } from 'vitepress'
 // @ts-ignore VitePress 内置页面模块路径解析与多语言翻译回退工具
 import { pathToFile } from 'vitepress/dist/client/app/utils.js'
 // @ts-ignore 复用上游原版翻译查找链（locale -> 全局 translations -> defaultTranslations）
@@ -40,6 +40,25 @@ import { resolveResultSection, type SectionTuple } from './search-section.mjs'
 const emit = defineEmits<{
   (e: 'close'): void
 }>()
+
+const closing = ref(false)
+const reducedMotion = inBrowser && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+// 所有关闭路径都走这里：先放退场（和进场同一条曲线，更短），再卸载；重复触发不叠加
+function requestClose() {
+  if (closing.value) return
+  closing.value = true
+  if (reducedMotion) emit('close')
+  else window.setTimeout(() => emit('close'), 150)
+}
+// 查的词没有命中任何条目的名称或别名，只在正文里零星出现时，明说一句，免得把读者引到不相干的条目
+const weakOnly = computed(() => {
+  if (!filterText.value || !results.value.length) return false
+  return !results.value.some((r: any) =>
+    Object.values((r.match ?? {}) as Record<string, string[]>).some((fs) => fs.some((f) => f === 'exact' || f === 'title' || f === 'alias')),
+  )
+})
+const hot = computed(() => (((theme.value as any).hot ?? []) as any[]).filter((x) => x.link))
+const PLACEHOLDER = '搜：骨盆前倾、富贵包、腰酸……'
 
 const el = shallowRef<HTMLElement>()
 const resultsEl = shallowRef<HTMLElement>()
@@ -144,11 +163,8 @@ const filterText = disableQueryPersistence.value
   ? ref('')
   : useSessionStorage('vitepress:local-search-filter', '')
 
-const showDetailedList = useLocalStorage(
-  'vitepress:local-search-detailed-list',
-  theme.value.search?.provider === 'local' &&
-    theme.value.search.options?.detailedView === true,
-)
+// 结果一律带摘要：显示方式由系统定，不留给读者去切
+const showDetailedList = ref(true)
 
 const disableDetailedView = computed(() => {
   return (
@@ -167,11 +183,6 @@ const buttonText = computed(() => {
   )
 })
 
-watchEffect(() => {
-  if (disableDetailedView.value) {
-    showDetailedList.value = false
-  }
-})
 
 const results: Ref<(SearchResult & Result)[]> = shallowRef([])
 const enableNoResults = ref(false)
@@ -398,12 +409,12 @@ onKeyStroke('Enter', (e) => {
   }
   if (selectedPackage) {
     router.go(selectedPackage.id)
-    emit('close')
+    requestClose()
   }
 })
 
 onKeyStroke('Escape', () => {
-  emit('close')
+  requestClose()
 })
 
 const defaultTranslations = {
@@ -484,8 +495,9 @@ function onMouseMove(e: MouseEvent) {
       aria-haspopup="listbox"
       aria-labelledby="localsearch-label"
       class="VPLocalSearchBox"
+      :class="{ closing }"
     >
-      <div class="backdrop" @click="$emit('close')" />
+      <div class="backdrop" @click="requestClose()" />
 
       <div class="shell">
         <form
@@ -504,7 +516,8 @@ function onMouseMove(e: MouseEvent) {
             <button
               class="back-button"
               :title="translate('modal.backButtonTitle')"
-              @click="$emit('close')"
+              type="button"
+              @click="requestClose()"
             >
               <span class="vpi-arrow-left local-search-icon" />
             </button>
@@ -523,13 +536,13 @@ function onMouseMove(e: MouseEvent) {
             id="localsearch-input"
             enterkeyhint="go"
             maxlength="64"
-            :placeholder="buttonText"
+            :placeholder="PLACEHOLDER"
             spellcheck="false"
             type="search"
           />
           <div class="search-actions">
             <button
-              v-if="!disableDetailedView"
+              v-if="false"
               class="toggle-layout-button"
               type="button"
               :class="{ 'detailed-list': showDetailedList }"
@@ -552,6 +565,10 @@ function onMouseMove(e: MouseEvent) {
             </button>
           </div>
         </form>
+
+        <p v-if="weakOnly" class="weak-note" role="status">
+          库里还没有专门写「{{ filterText }}」的条目，下面是正文里提到相关词的段落。
+        </p>
 
         <ul
           ref="resultsEl"
@@ -577,7 +594,7 @@ function onMouseMove(e: MouseEvent) {
               :aria-label="[...(Array.isArray(p.titles) ? p.titles : []), p.title].join(' > ')"
               @mouseenter="!disableMouseOver && (selectedIndex = index)"
               @focusin="selectedIndex = index"
-              @click="$emit('close')"
+              @click="requestClose()"
               :data-index="index"
             >
               <div>
@@ -606,14 +623,28 @@ function onMouseMove(e: MouseEvent) {
               </div>
             </a>
           </li>
+          <li v-if="filterText && !searchIndex" class="no-results loading" role="status">
+            正在准备搜索……
+          </li>
           <li
             v-if="filterText && !results.length && enableNoResults"
             class="no-results"
           >
-            {{ translate('modal.noResultsText') }} "<strong>{{ filterText }}</strong
-            >"
+            没有找到「<strong>{{ filterText }}</strong>」。换个平常的说法试试，或者从
+            <a :href="withBase('/索引_按问题')" @click="requestClose()">问题列表</a>、<a :href="withBase('/索引_按部位')" @click="requestClose()">部位列表</a>里找。
           </li>
         </ul>
+
+        <!-- 还没输入时不留一片空白：给出常被问到的几条，点一下直接到 -->
+        <div v-if="!filterText && hot.length" class="suggest">
+          <p class="suggest-label">常被问到的</p>
+          <div class="suggest-pills">
+            <a v-for="h in hot" :key="h.id" class="suggest-pill" :href="withBase(h.link)" @click="requestClose()">{{ h.title.split('、')[0] }}</a>
+          </div>
+          <p class="suggest-more">
+            也可以直接翻：<a :href="withBase('/索引_按问题')" @click="requestClose()">按问题查</a>、<a :href="withBase('/索引_按部位')" @click="requestClose()">按部位查</a>
+          </p>
+        </div>
 
         <div class="search-keyboard-shortcuts">
           <span>
@@ -653,8 +684,49 @@ function onMouseMove(e: MouseEvent) {
   position: absolute;
   inset: 0;
   background: var(--vp-backdrop-bg-color);
-  transition: opacity 0.5s;
+  animation: sb-fade var(--dur-panel) var(--ease-out) both;
 }
+.shell { animation: sb-in var(--dur-panel) var(--ease-out) both; }
+.closing .backdrop { animation: sb-fade var(--dur-state) var(--ease-standard) reverse both; }
+.closing .shell { animation: sb-out var(--dur-state) var(--ease-standard) both; }
+@keyframes sb-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sb-in { from { opacity: 0; transform: translateY(-8px) scale(0.985); } to { opacity: 1; transform: none; } }
+@keyframes sb-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-6px) scale(0.99); } }
+@media (max-width: 767px) {
+  /* 手机上是整屏：只淡入并轻轻上移，不缩放，免得边缘露底 */
+  @keyframes sb-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  @keyframes sb-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(10px); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .backdrop, .shell { animation: none !important; }
+}
+.search-input::-webkit-search-cancel-button { display: none; }
+.clear-button { transition: opacity var(--dur-state) var(--ease-out), transform var(--dur-state) var(--ease-out); }
+.search-actions .clear-button[disabled] { opacity: 0; transform: scale(0.8); pointer-events: none; }
+.search-bar { transition: border-color var(--dur-state) var(--ease-out); }
+.suggest { padding: 4px 4px 8px; }
+.suggest-label { font-size: 13px; letter-spacing: 0.12em; color: var(--vp-c-text-3); margin-bottom: 12px; }
+.suggest-pills { display: flex; flex-wrap: wrap; gap: 10px; }
+.suggest-pill {
+  padding: 7px 16px; border-radius: 999px; border: 1px solid var(--vp-c-border);
+  font-size: 15px; color: var(--vp-c-text-1); background: var(--vp-c-bg);
+  transition: border-color var(--dur-state) var(--ease-out), transform var(--dur-state) var(--ease-out);
+}
+.suggest-pill:hover { border-color: var(--coral); }
+.suggest-pill:active { transform: scale(0.97); }
+.no-results.loading { animation: sb-breathe 900ms ease-in-out infinite alternate; }
+@keyframes sb-breathe { from { opacity: 0.45; } to { opacity: 0.9; } }
+.weak-note { font-size: 13px; line-height: 1.6; color: var(--vp-c-text-2); padding: 0 4px; margin: -6px 0; }
+.suggest-more { margin-top: 16px; font-size: 14px; color: var(--vp-c-text-2); }
+.suggest-more a { color: var(--coral-ink); text-decoration: underline; text-underline-offset: 3px; }
+/* 摘要里的小标题不带正文那套大间距和分割线，免得把摘要框吃掉一半 */
+.excerpt :deep(h2), .excerpt :deep(h3) { margin: 0 0 4px !important; padding: 0 !important; border: none !important; }
+.excerpt :deep(section) { margin: 0 !important; padding: 0 !important; border: none !important; background: none !important; }
+@media (min-width: 768px) {
+  /* 打字时结果条数在变，外框不跟着上下抽动 */
+  .results:has(.result) { min-height: min(52vh, 460px); }
+}
+.no-results a { color: var(--coral-ink); text-decoration: underline; text-underline-offset: 3px; }
 
 .shell {
   position: relative;
@@ -758,7 +830,7 @@ function onMouseMove(e: MouseEvent) {
 }
 
 .search-actions button.clear-button:disabled {
-  opacity: 0.37;
+  opacity: 0;
 }
 
 .search-keyboard-shortcuts {
@@ -845,10 +917,16 @@ function onMouseMove(e: MouseEvent) {
   font-weight: 500;
 }
 
+/* 「#」对读者没有意义，不出现 */
 .title-icon {
-  opacity: 0.5;
-  font-weight: 500;
-  color: var(--vp-c-brand-1);
+  display: none;
+}
+.titles { row-gap: 2px; }
+.result { transition: border-color var(--dur-state) var(--ease-out), background-color var(--dur-state) var(--ease-out); }
+.excerpt { transition: opacity var(--dur-state) var(--ease-out); }
+@media (max-width: 767px) {
+  /* 手机上一屏要能看到四五条：摘要只留三行左右 */
+  .result .excerpt { max-height: 4.4em; }
 }
 
 .title svg {
