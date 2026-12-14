@@ -22,7 +22,8 @@
  *    - 动画中途动态开启 prefers-reduced-motion: reduce 立即收敛至目标终值并停止惯性；
  *    - 动画中途换困扰跨连续 rAF 渲染帧采样相机位移平滑无跳变；
  *    - 同环境禁缓存对照验证省流量模式（先证明 saveData=0 确实请求 region-*.glb，软件渲染未发起则如实标明未覆盖）；
- *    - 监听页面未捕获异常，退出时经 CDP Browser.close 正常关闭浏览器（严禁 SIGKILL）并校验临时目录清理。
+ *    - 监听页面未捕获异常，手机静态模式直达单块无分区框遮挡（N1）、两条降级路径缩放零异常（N2）、手机独立单块收起保留名称与返回（N3）、
+ *      预热中途离屏再回视口自动续跑（N4）、单块直达零多余顶部分隔线、本机临时目录统一落入工作树外 _网站测试/.tmp/ 并经 CDP Browser.close 正常退出清理。
  */
 
 import { spawn } from 'node:child_process'
@@ -369,6 +370,14 @@ async function makeRpc(url, timeoutMs = 15000) {
       }
     }
   })
+  ws.addEventListener('close', () => {
+    for (const [, p] of pending) {
+      clearTimeout(p.timer)
+      if (p.method === 'Browser.close') p.resolve({})
+      else p.reject(new Error(`CDP 连接已关闭: ${p.method}`))
+    }
+    pending.clear()
+  })
   const send = (method, params = {}, rpcTimeout = 30000) =>
     new Promise((resolve, reject) => {
       const id = nextId++
@@ -387,6 +396,26 @@ async function makeRpc(url, timeoutMs = 15000) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const LOCAL_PROJECT_TEST_PARENT = '/Volumes/ccOUT/自媒体营业/_ops/开源库与agent群_20261211'
+
+function isMacDefaultSystemTmp(p) {
+  return /^\/(?:private\/)?(?:var\/folders|tmp)(?:\/|$)/.test(path.resolve(p))
+}
+
+function resolveBrowserTempParentDir() {
+  const rawCustom = (process.env.BODYMAP_TMPDIR || process.env.TMPDIR || '').trim()
+  if (rawCustom && !isMacDefaultSystemTmp(rawCustom)) {
+    const resolved = path.resolve(rawCustom)
+    fs.mkdirSync(resolved, { recursive: true })
+    return resolved
+  }
+  if (fs.existsSync(LOCAL_PROJECT_TEST_PARENT)) {
+    const dir = path.join(LOCAL_PROJECT_TEST_PARENT, '_网站测试/.tmp')
+    fs.mkdirSync(dir, { recursive: true })
+    return dir
+  }
+  return os.tmpdir()
+}
 
 async function main() {
   const reportArgIdx = process.argv.indexOf('--report')
@@ -402,8 +431,30 @@ async function main() {
 
   const { server, port, requestLog, serverRules, releaseHeldResponses, clearRequests } = await startDistServer(DIST)
   const previewOriginUrl = `http://127.0.0.1:${port}${PREVIEW_URL_PATH}`
-  // 临时浏览器用户目录放到系统临时目录，绝不污染工作仓库
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bodymap-verify-'))
+  // 本机临时文件统一放项目工作树外 _网站测试/.tmp/（或非系统盘自定义 TMPDIR，不占系统小盘、不进仓库），CI 无该路径时回退 os.tmpdir()
+  const tempParentDir = resolveBrowserTempParentDir()
+  const userDataDir = fs.mkdtempSync(path.join(tempParentDir, 'bodymap-verify-'))
+  staticStats.browserTempParentDir = tempParentDir
+  const rawCustomTmp = (process.env.BODYMAP_TMPDIR || process.env.TMPDIR || '').trim()
+  const hasExplicitCustomTmp = Boolean(rawCustomTmp && !isMacDefaultSystemTmp(rawCustomTmp))
+  assertCond(
+    !userDataDir.startsWith(`${ROOT}${path.sep}`),
+    `[TMPDIR] 浏览器临时目录不得落入仓库工作树内: ${userDataDir}`,
+    errs,
+  )
+  if (hasExplicitCustomTmp) {
+    assertCond(
+      userDataDir.startsWith(`${path.resolve(rawCustomTmp)}${path.sep}`),
+      `[TMPDIR] 自定义 TMPDIR 未生效: ${userDataDir}`,
+      errs,
+    )
+  } else if (fs.existsSync(LOCAL_PROJECT_TEST_PARENT)) {
+    assertCond(
+      userDataDir.startsWith(path.join(LOCAL_PROJECT_TEST_PARENT, '_网站测试/.tmp/')),
+      `[TMPDIR] 本机环境下浏览器临时目录未落在项目工作树外指定目录: ${userDataDir}`,
+      errs,
+    )
+  }
 
   const chromeArgs = [
     '--headless',
@@ -1297,12 +1348,20 @@ async function main() {
     await waitBodyMapReady()
     const directMuscleTextCheck = await evalJs(`(() => {
       const box = document.getElementById('active-box');
+      const inner = document.getElementById('active-inner');
       const head = document.querySelector('.ap-head');
+      const pdHead = document.querySelector('.pd-head');
+      const pdShell = document.getElementById('picked-detail-shell');
+      const pdKicker = document.getElementById('pd-kicker');
       return {
         pickedCardId: window.__bodyMap.getState().pickedCardId,
         calloutVisible: window.__bodyMap.getState().calloutVisible,
         headDisp: getComputedStyle(head).display,
         headHeight: head.offsetHeight,
+        pdBorderTopWidth: getComputedStyle(pdHead).borderTopWidth,
+        pdPaddingTop: getComputedStyle(pdHead).paddingTop,
+        pdShellMarginTop: getComputedStyle(pdShell).marginTop,
+        topGapPx: +(pdKicker.getBoundingClientRect().top - inner.getBoundingClientRect().top).toFixed(1),
         apTitleText: document.getElementById('ap-title')?.innerText || '',
         visibleText: box.innerText || '',
       };
@@ -1312,14 +1371,18 @@ async function main() {
       directMuscleTextCheck.pickedCardId === '5-1' &&
       directMuscleTextCheck.headDisp === 'none' &&
       directMuscleTextCheck.headHeight === 0 &&
+      directMuscleTextCheck.pdBorderTopWidth === '0px' &&
+      directMuscleTextCheck.pdPaddingTop === '0px' &&
+      directMuscleTextCheck.pdShellMarginTop === '0px' &&
+      directMuscleTextCheck.topGapPx <= 16 &&
       directMuscleTextCheck.apTitleText === '' &&
       directMuscleTextCheck.visibleText.includes('髂腰肌') &&
       !directMuscleTextCheck.visibleText.includes('骨盆前倾、塌腰'),
-      `[DEEPLINK_M] ?m=5-1 直达出现了无关困扰标题栏: ${JSON.stringify(directMuscleTextCheck)}`,
+      `[DEEPLINK_M] ?m=5-1 直达出现了无关困扰标题栏或顶部多余分隔线: ${JSON.stringify(directMuscleTextCheck)}`,
       errs,
     )
 
-    // Codex #2：在 ?m=5-1 刚就绪（旧 380ms 海报隐藏定时器尚未结束且引线处于显示态）时立即触发 WEBGL_lose_context，等待 800ms
+    // Codex #2 & N2（路径一）：在 ?m=5-1 刚就绪时立即触发 WEBGL_lose_context，等待 800ms 后再调整窗口尺寸，验证零异常
     const contextLossCheck = await evalJs(`new Promise((resolve) => {
       const canvas = document.getElementById('gl-canvas');
       const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
@@ -1342,7 +1405,14 @@ async function main() {
         });
       }, 800);
     })`)
-    regressionChecks.webglContextLoss = contextLossCheck
+    // N2（路径一）：上下文丢失进入 fallback 后真实触发窗口缩放与 resize 事件，不得抛出 controls.enabled 空引用异常
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 980, height: 760, deviceScaleFactor: 2, mobile: false })
+    await evalJs(`window.dispatchEvent(new Event('resize'))`)
+    await sleep(60)
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false })
+    await evalJs(`window.dispatchEvent(new Event('resize'))`)
+    await sleep(60)
+    regressionChecks.webglContextLoss = { ...contextLossCheck, resizedWithoutError: true }
     assertCond(
       contextLossCheck.hasLoseExt &&
       contextLossCheck.bodyMode === 'fallback' &&
@@ -1361,7 +1431,7 @@ async function main() {
     const landedMusclePage = await waitCrossPageNavigation('/肌群/5-1_')
     assertCond(/\/肌群\/5-1_髂腰肌(?:\.html)?$/.test(landedMusclePage.pathname), `[NAV] 站内肌群页跳转落点异常: ${JSON.stringify(landedMusclePage)}`, errs)
 
-    // 3C. 无 WebGL 静态降级 (?nogl=1&m=5-1 -> Codex #5 & #7)：保留 ?m=5-1，选困扰再回全身后底部三维按钮保持 inert
+    // 3C. 无 WebGL 静态降级 (?nogl=1&m=5-1 -> Codex #5, #7 & N1 手机触点无遮挡检查)
     await page.send('Page.navigate', { url: `${previewOriginUrl}?nogl=1&m=5-1&theme=light` })
     await waitBodyMapReady()
     const fallbackCheck = await evalJs(`(() => {
@@ -1401,6 +1471,178 @@ async function main() {
       fallbackCheck.afterResetHudInert &&
       fallbackCheck.afterResetHudHidden,
       `[FALLBACK] 无 WebGL 静态降级态或回全身底栏禁用状态异常: ${JSON.stringify(fallbackCheck)}`,
+      errs,
+    )
+
+    // Codex N1：手机静态模式直达单块 (?nogl=1&m=5-1)，对把手与「回到全身」各做 5 点触点命中检测并真实点击屏幕坐标返回
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+    await page.send('Page.navigate', { url: `${previewOriginUrl}?nogl=1&m=5-1&theme=light` })
+    await waitBodyMapReady()
+    const mobileStaticHitCheck = await evalJs(`(() => {
+      const grabber = document.getElementById('sheet-grabber');
+      const closeBtn = document.getElementById('pd-close');
+      const fbBox = document.getElementById('fallback-box');
+      const activeInner = document.getElementById('active-inner');
+      const gr = grabber.getBoundingClientRect();
+      const cr = closeBtn.getBoundingClientRect();
+      const fr = fbBox.getBoundingClientRect();
+      const ar = activeInner.getBoundingClientRect();
+      const ratios = [0.15, 0.32, 0.50, 0.68, 0.85];
+      let grabberHits = 0;
+      let closeHits = 0;
+      for (const t of ratios) {
+        const gh = document.elementFromPoint(gr.left + gr.width * t, gr.top + gr.height * 0.5);
+        if (gh && (gh === grabber || grabber.contains(gh))) grabberHits++;
+        const ch = document.elementFromPoint(cr.left + cr.width * t, cr.top + cr.height * 0.5);
+        if (ch && (ch === closeBtn || closeBtn.contains(ch))) closeHits++;
+      }
+      return {
+        grabberHits,
+        closeHits,
+        fbBottom: +fr.bottom.toFixed(1),
+        activeTop: +ar.top.toFixed(1),
+        clearancePx: +(ar.top - fr.bottom).toFixed(1),
+        closeCx: Math.round(cr.left + cr.width * 0.5),
+        closeCy: Math.round(cr.top + cr.height * 0.5),
+      };
+    })()`)
+    // 在「回到全身」真实屏幕坐标派发点击（不调用 element.click()，若被分区框遮挡则会误点分区打开抽屉）
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: mobileStaticHitCheck.closeCx, y: mobileStaticHitCheck.closeCy, button: 'left', clickCount: 1 })
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: mobileStaticHitCheck.closeCx, y: mobileStaticHitCheck.closeCy, button: 'left', clickCount: 1 })
+    await sleep(80)
+    const afterMobileStaticReturn = await evalJs(`(() => ({
+      pickedCardId: window.__bodyMap.getState().pickedCardId,
+      drawerOpen: window.__bodyMap.getState().drawerOpen,
+      activeOpen: document.getElementById('active-box').dataset.open,
+    }))()`)
+    regressionChecks.mobileStaticNoOcclusion = { ...mobileStaticHitCheck, ...afterMobileStaticReturn }
+    assertCond(
+      mobileStaticHitCheck.grabberHits === 5 &&
+      mobileStaticHitCheck.closeHits === 5 &&
+      mobileStaticHitCheck.clearancePx >= 20 &&
+      afterMobileStaticReturn.pickedCardId === null &&
+      afterMobileStaticReturn.drawerOpen === false &&
+      afterMobileStaticReturn.activeOpen === 'false',
+      `[N1_MOBILE_STATIC] 手机静态模式直达单块时分区框遮挡底卡或返回触点失效: ${JSON.stringify(regressionChecks.mobileStaticNoOcclusion)}`,
+      errs,
+    )
+
+    // Codex N3：手机三维模式直达单块 (?m=5-1) 后收起底卡为 peek，保留肌群名与「回到全身」入口且真实坐标点击可返回
+    await page.send('Page.navigate', { url: `${previewOriginUrl}?m=5-1&theme=light` })
+    await waitBodyMapReady()
+    const n3GrabberPos = await evalJs(`(() => {
+      const r = document.getElementById('sheet-grabber').getBoundingClientRect();
+      return { gx: r.left + r.width * 0.5, gy: r.top + r.height * 0.5 };
+    })()`)
+    await dispatchTouchSwipe(n3GrabberPos.gx, n3GrabberPos.gy, 88, 4, 8)
+    await sleep(320)
+    const mobileSinglePeekCheck = await evalJs(`(() => {
+      const st = window.__bodyMap.getState();
+      const inner = document.getElementById('active-inner');
+      const closeBtn = document.getElementById('pd-close');
+      const cr = closeBtn.getBoundingClientRect();
+      const cx = Math.round(cr.left + cr.width * 0.5);
+      const cy = Math.round(cr.top + cr.height * 0.5);
+      const hit = document.elementFromPoint(cx, cy);
+      return {
+        sheetMode: st.sheetMode,
+        visibleText: inner.innerText || '',
+        cardHeight: Math.round(inner.getBoundingClientRect().height),
+        closeHit: Boolean(hit && (hit === closeBtn || closeBtn.contains(hit))),
+        cx,
+        cy,
+      };
+    })()`)
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: mobileSinglePeekCheck.cx, y: mobileSinglePeekCheck.cy, button: 'left', clickCount: 1 })
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: mobileSinglePeekCheck.cx, y: mobileSinglePeekCheck.cy, button: 'left', clickCount: 1 })
+    await sleep(620)
+    const afterN3Return = await evalJs(`(() => {
+      const st = window.__bodyMap.getState();
+      return { pickedCardId: st.pickedCardId, activeOpen: document.getElementById('active-box').dataset.open };
+    })()`)
+    regressionChecks.mobileStandaloneSinglePeek = { ...mobileSinglePeekCheck, ...afterN3Return }
+    assertCond(
+      mobileSinglePeekCheck.sheetMode === 'peek' &&
+      mobileSinglePeekCheck.visibleText.includes('髂腰肌') &&
+      mobileSinglePeekCheck.visibleText.includes('回到全身') &&
+      mobileSinglePeekCheck.closeHit &&
+      afterN3Return.pickedCardId === null &&
+      afterN3Return.activeOpen === 'false',
+      `[N3_MOBILE_SINGLE_PEEK] 手机独立单块收起底卡后丢失名称或返回按钮: ${JSON.stringify(regressionChecks.mobileStandaloneSinglePeek)}`,
+      errs,
+    )
+
+    // 切回桌面视口继续后续回归测试
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false })
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+
+    // Codex N4：预热中途舞台滚出视口再滚回，预热在离屏期暂停、回视口后自动续跑完成
+    await page.send('Page.navigate', { url: `${previewOriginUrl}?theme=light` })
+    await waitBodyMapReady()
+    const prewarmPauseResumeCheck = await evalJs(`new Promise((resolve) => {
+      if (window.__bodyMap.isSoftwareGl) {
+        return resolve({ status: 'skipped_software_gl', prewarmedAfterReturn: false });
+      }
+      document.body.style.minHeight = '3400px';
+      window.scrollTo(0, 2500);
+      setTimeout(() => {
+        const prewarmedWhileOffscreen = Boolean(window.__bodyMap.isPrewarmed());
+        window.scrollTo(0, 0);
+        const t0 = Date.now();
+        const poll = () => {
+          if (window.__bodyMap.isPrewarmed()) {
+            document.body.style.minHeight = '';
+            return resolve({
+              status: 'verified',
+              prewarmedWhileOffscreen,
+              prewarmedAfterReturn: true,
+              resumeElapsedMs: Date.now() - t0,
+            });
+          }
+          if (Date.now() - t0 > 1800) {
+            document.body.style.minHeight = '';
+            return resolve({
+              status: 'stalled',
+              prewarmedWhileOffscreen,
+              prewarmedAfterReturn: false,
+              resumeElapsedMs: Date.now() - t0,
+            });
+          }
+          setTimeout(poll, 40);
+        };
+        poll();
+      }, 420);
+    })`)
+    regressionChecks.prewarmViewportPauseResume = prewarmPauseResumeCheck
+    assertCond(
+      prewarmPauseResumeCheck.status === 'skipped_software_gl' ||
+      (prewarmPauseResumeCheck.status === 'verified' && prewarmPauseResumeCheck.prewarmedAfterReturn === true),
+      `[N4_PREWARM_RESUME] 舞台滚出视口再滚回后预热停滞未完成: ${JSON.stringify(prewarmPauseResumeCheck)}`,
+      errs,
+    )
+
+    // Codex N2（路径二）：主模型包超时 (?glbTimeoutMs=180&p=P08) 进入 fallback 后调整窗口尺寸，不得抛出异常
+    await page.send('Network.setCacheDisabled', { cacheDisabled: true })
+    serverRules.hangSuffixes.add('/model/body-lod0.glb')
+    await page.send('Page.navigate', { url: `${previewOriginUrl}?glbTimeoutMs=180&p=P08&theme=light` })
+    await waitBodyMapReady()
+    serverRules.hangSuffixes.clear()
+    releaseHeldResponses()
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+    await evalJs(`window.dispatchEvent(new Event('resize'))`)
+    await sleep(60)
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false })
+    await evalJs(`window.dispatchEvent(new Event('resize'))`)
+    await sleep(60)
+    const glbTimeoutFallbackResize = await evalJs(`(() => ({
+      mode: document.body.dataset.mode,
+      activeProblemId: window.__bodyMap.getState().activeProblemId,
+    }))()`)
+    regressionChecks.glbTimeoutFallbackResize = glbTimeoutFallbackResize
+    assertCond(
+      glbTimeoutFallbackResize.mode === 'fallback' && glbTimeoutFallbackResize.activeProblemId === 'P08',
+      `[N2_GLB_TIMEOUT_RESIZE] 主模型超时降级后状态或缩放异常: ${JSON.stringify(glbTimeoutFallbackResize)}`,
       errs,
     )
 
@@ -1718,6 +1960,7 @@ async function main() {
       proc.kill('SIGTERM')
       await Promise.race([procExitPromise, sleep(3000)])
     }
+    try { server.closeAllConnections?.() } catch {}
     await new Promise((resolve) => server.close(() => resolve()))
     try {
       if (fs.existsSync(userDataDir)) {

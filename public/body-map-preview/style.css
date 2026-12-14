@@ -910,8 +910,12 @@ body.has-picked-card .coral-dot {
   gap: 5px;
 }
 
-.ap-muscles:empty {
+.ap-muscles:empty,
+body.has-picked-card .ap-muscles:empty,
+.active-box .ap-muscles:empty {
   display: none;
+  margin: 0;
+  padding: 0;
 }
 
 .ap-muscles button {
@@ -1031,6 +1035,15 @@ body.has-picked-card .coral-dot {
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+}
+
+body.has-picked-card:not(.has-active-problem) .picked-detail-shell[data-open="true"] {
+  margin-top: 0;
+}
+
+body.has-picked-card:not(.has-active-problem) .pd-head {
+  border-top: 0;
+  padding-top: 0;
 }
 
 .pd-kicker {
@@ -1656,6 +1669,21 @@ body.has-picked-card .coral-dot {
     display: none;
   }
 
+  /* 独立单块态（无困扰标题栏）收起底卡为 peek 时，保留肌群名称与「回到全身」按钮，绝不收成空卡 */
+  body.has-picked-card:not(.has-active-problem) .active-box[data-sheet="peek"] .picked-detail-shell {
+    display: grid;
+    margin-top: 0;
+  }
+  body.has-picked-card:not(.has-active-problem) .active-box[data-sheet="peek"] .pd-head {
+    align-items: center;
+  }
+  body.has-picked-card:not(.has-active-problem) .active-box[data-sheet="peek"] .pd-kicker,
+  body.has-picked-card:not(.has-active-problem) .active-box[data-sheet="peek"] .pd-note,
+  body.has-picked-card:not(.has-active-problem) .active-box[data-sheet="peek"] .pd-probs-wrap,
+  body.has-picked-card:not(.has-active-problem) .active-box[data-sheet="peek"] .pd-link {
+    display: none;
+  }
+
   .callout-pill {
     max-width: 196px;
     padding: 5px 10px 6px;
@@ -1672,6 +1700,20 @@ body.has-picked-card .coral-dot {
     right: 12px;
     bottom: 92px;
     max-width: none;
+  }
+
+  body.has-active-problem .fallback-box,
+  body.has-picked-card .fallback-box {
+    top: 70px;
+    bottom: auto;
+    padding: 9px 12px;
+    gap: 6px;
+  }
+
+  body.is-drawer-open .fallback-box {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
   }
 
   .stage-credit {

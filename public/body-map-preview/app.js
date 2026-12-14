@@ -113,7 +113,9 @@ let bootRunId = 0
 let posterHideTimer = null
 let prewarmTimerId = null
 let prewarmIdleId = null
-let prewarmResumeFn = null
+let prewarmContinuation = null
+let threeResizeHandler = null
+let stageIntersectionObserver = null
 let morphLoadError = null
 const regionLoadErrors = {}
 
@@ -195,11 +197,13 @@ const PALETTE = {
     ghost: new THREE.Color(0x333539),
     headGhost: new THREE.Color(0x43464c),
     ghostRimCol: new THREE.Color(0x8e877a),
-    hiGroup: new THREE.Color(0xc6573c),
+    hiGroup: new THREE.Color(0xcf5e42),
+    hiGroupDeep: new THREE.Color(0xa6432b),
     hiPick: new THREE.Color(0xdc6c4f),
     hiDim: new THREE.Color(0x633c32),
     cutawayInk: new THREE.Color(0xb2aa9c),
     emGroup: new THREE.Color(0x160401),
+    emGroupDeep: new THREE.Color(0x0c0200),
     emPick: new THREE.Color(0x280903),
     emDim: new THREE.Color(0x050100),
     sculptMuscle: 0.88,
@@ -221,11 +225,13 @@ const PALETTE = {
     ghost: new THREE.Color(0x938a7d),
     headGhost: new THREE.Color(0x999083),
     ghostRimCol: new THREE.Color(0x706759),
-    hiGroup: new THREE.Color(0xbd5035),
+    hiGroup: new THREE.Color(0xc45539),
+    hiGroupDeep: new THREE.Color(0x9b3b24),
     hiPick: new THREE.Color(0xd26245),
     hiDim: new THREE.Color(0x86574b),
     cutawayInk: new THREE.Color(0x6b6052),
     emGroup: new THREE.Color(0x110301),
+    emGroupDeep: new THREE.Color(0x090100),
     emPick: new THREE.Color(0x220702),
     emDim: new THREE.Color(0x040100),
     sculptMuscle: 0.94,
@@ -514,6 +520,7 @@ function setupThree() {
   controls.maxPolarAngle = THREE.MathUtils.degToRad(142)
 
   const syncControlMode = () => {
+    if (!controls || isFallbackMode || isDataErrorMode) return
     controls.enabled = window.innerWidth > 820
   }
   syncControlMode()
@@ -624,24 +631,30 @@ function setupThree() {
     requestFrame()
   })
 
-  window.addEventListener('resize', () => {
+  if (threeResizeHandler) {
+    window.removeEventListener('resize', threeResizeHandler)
+  }
+  threeResizeHandler = () => {
+    if (!controls || !renderer || !camera || isFallbackMode || isDataErrorMode) return
     syncControlMode()
     onResize()
-  })
+  }
+  window.addEventListener('resize', threeResizeHandler)
 
-  const io = new IntersectionObserver((entries) => {
+  if (stageIntersectionObserver) {
+    stageIntersectionObserver.disconnect()
+  }
+  stageIntersectionObserver = new IntersectionObserver((entries) => {
     inViewport = entries[0]?.isIntersecting ?? true
     handleStageVisibilityChange()
   }, { threshold: 0.05 })
-  io.observe(shell)
+  stageIntersectionObserver.observe(shell)
 }
 
 function handleStageVisibilityChange() {
   if (isStageActiveAndVisible()) {
-    if (prewarmResumeFn && !prewarmDone) {
-      const resume = prewarmResumeFn
-      prewarmResumeFn = null
-      resume()
+    if (!prewarmDone && prewarmContinuation && !prewarmTimerId && !prewarmIdleId) {
+      prewarmContinuation()
     }
     if (modelReady) requestFrame()
   } else {
@@ -661,11 +674,9 @@ function scheduleIdleTransparentPrewarm() {
   if (isSoftwareGl || prewarmDone || IS_STILL || isFallbackMode) return
   let idx = 0
   const scheduleNext = (fn) => {
-    if (prewarmDone || isFallbackMode) return
-    if (!isStageActiveAndVisible()) {
-      prewarmResumeFn = () => scheduleNext(fn)
-      return
-    }
+    if (prewarmDone || isFallbackMode || isDataErrorMode) return
+    if (!isStageActiveAndVisible()) return
+    if (prewarmTimerId || prewarmIdleId) return
     if (window.requestIdleCallback) {
       prewarmIdleId = window.requestIdleCallback(() => {
         prewarmIdleId = null
@@ -681,15 +692,14 @@ function scheduleIdleTransparentPrewarm() {
 
   const runSlice = () => {
     if (!renderer || !scene || !camera || prewarmDone || isFallbackMode) return
-    if (!isStageActiveAndVisible()) {
-      prewarmResumeFn = runSlice
-      return
-    }
+    if (!isStageActiveAndVisible()) return
     if (camFlight || poseFlight) {
-      prewarmTimerId = setTimeout(() => {
-        prewarmTimerId = null
-        runSlice()
-      }, 80)
+      if (!prewarmTimerId) {
+        prewarmTimerId = setTimeout(() => {
+          prewarmTimerId = null
+          runSlice()
+        }, 80)
+      }
       return
     }
     const step = idx === 0 ? 1 : 6
@@ -721,13 +731,22 @@ function scheduleIdleTransparentPrewarm() {
       scheduleNext(runSlice)
     } else {
       prewarmDone = true
-      prewarmResumeFn = null
+      prewarmContinuation = null
     }
   }
-  prewarmTimerId = setTimeout(() => {
-    prewarmTimerId = null
+
+  prewarmContinuation = () => {
+    if (prewarmDone || isFallbackMode || isDataErrorMode) return
+    if (prewarmTimerId || prewarmIdleId) return
     scheduleNext(runSlice)
-  }, 80)
+  }
+
+  if (isStageActiveAndVisible()) {
+    prewarmTimerId = setTimeout(() => {
+      prewarmTimerId = null
+      scheduleNext(runSlice)
+    }, 80)
+  }
 }
 
 function applyCameraViewOffset(shiftXRatio, shiftYRatio) {
@@ -1685,10 +1704,15 @@ function computeBucketTargetState(b, litSet, focusCard, probCards, azDeg) {
         }
       }
 
+      // 同组点亮存在前后层次交叠时（如圆肩中靠前的胸小肌与贴肋侧后的前锯肌，或浅深同亮肌群），将靠里侧的一层沉一小档明度，前后空间一目了然
+      const useDeeperToneStep = !hasFocus && (
+        (b.card === '2-2' && probCards.has('2-3')) ||
+        (b.card !== '2-3' && b.layer === 'deep' && bucketEntries.some((x) => x.card && x.card !== b.card && probCards.has(x.card) && x.layer === 'superficial'))
+      )
       return {
         opacity: 1.0,
-        tint: hasFocus ? p.hiDim : p.hiGroup,
-        emissive: hasFocus ? p.emDim : p.emGroup,
+        tint: hasFocus ? p.hiDim : (useDeeperToneStep ? p.hiGroupDeep : p.hiGroup),
+        emissive: hasFocus ? p.emDim : (useDeeperToneStep ? p.emGroupDeep : p.emGroup),
         sculpt: 0.84,
         ghostRim: 0.0,
         cutaway: 0.0,
@@ -2473,6 +2497,7 @@ function syncSelectedProblemChipStates() {
 
 function setDrawerOpen(open) {
   drawerOpen = open
+  document.body.classList.toggle('is-drawer-open', open)
   const shell = $('drawer-shell')
   shell.dataset.open = String(open)
   setInertState(shell, !open)
@@ -2562,6 +2587,7 @@ function selectProblem(pid, instant = false) {
 
   $('active-box').dataset.open = 'true'
   setInertState($('active-box'), false)
+  snapPanelTransitionsIfInstant(instant)
   syncStageChromeAndUrl()
   if (focusWasInDrawer && !instant) {
     $('ap-reset')?.focus({ preventScroll: true })
@@ -2607,6 +2633,19 @@ function selectProblem(pid, instant = false) {
       })
     }
   }
+}
+
+function snapPanelTransitionsIfInstant(instant) {
+  if (!instant) return
+  const ab = $('active-box')
+  const ps = $('picked-detail-shell')
+  if (ab) ab.style.transition = 'none'
+  if (ps) ps.style.transition = 'none'
+  if (ab) void ab.offsetHeight
+  requestAnimationFrame(() => {
+    if (ab) ab.style.transition = ''
+    if (ps) ps.style.transition = ''
+  })
 }
 
 function selectSingleMuscle(mid, instant = false) {
@@ -2691,6 +2730,7 @@ function selectSingleMuscle(mid, instant = false) {
 
   $('picked-detail-shell').dataset.open = 'true'
   setInertState($('picked-detail-shell'), false)
+  snapPanelTransitionsIfInstant(instant)
   syncStageChromeAndUrl()
   if (focusWasInDrawer && !instant) {
     $('pd-close')?.focus({ preventScroll: true })
@@ -2854,7 +2894,15 @@ function cancelAll3dAsyncWork() {
     window.cancelIdleCallback(prewarmIdleId)
     prewarmIdleId = null
   }
-  prewarmResumeFn = null
+  prewarmContinuation = null
+  if (threeResizeHandler) {
+    window.removeEventListener('resize', threeResizeHandler)
+    threeResizeHandler = null
+  }
+  if (stageIntersectionObserver) {
+    stageIntersectionObserver.disconnect()
+    stageIntersectionObserver = null
+  }
   if (deferredStreamTimer) {
     clearTimeout(deferredStreamTimer)
     deferredStreamTimer = null
