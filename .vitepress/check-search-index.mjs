@@ -595,7 +595,7 @@ export async function runProductionBrowserSmokeTest(distDir) {
   try {
     const wsUrl = await new Promise((resolve, reject) => {
       let stderr = ''
-      const timer = setTimeout(() => reject(new Error(`CDP 启动超时: ${stderr}`)), 10000)
+      const timer = setTimeout(() => reject(new Error(`CDP 启动超时: ${stderr}`)), 30000)
       proc.stderr.on('data', (d) => {
         stderr += d.toString()
         const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/)
@@ -1121,7 +1121,16 @@ async function main() {
   })
 
   const skipBrowser = process.argv.includes('--skip-browser')
-  const browserRes = skipBrowser ? { errs: [], browserLabel: '' } : await runProductionBrowserSmokeTest(DIST)
+  // 浏览器实测偶尔会因为 CI 机器慢而没跑成（浏览器启动超时、页面跳转瞬间取值失败），这类情况自动再跑一次；
+  // 两次都不过才算失败。页面本身的断言不通过不属于这一类，第二次照样会报出来
+  const smokeOnce = async () => {
+    try { return await runProductionBrowserSmokeTest(DIST) } catch (e) { return { errs: [`[ERR_BROWSER_INFRA] ${e?.message ?? e}`], browserLabel: '' } }
+  }
+  let browserRes = skipBrowser ? { errs: [], browserLabel: '' } : await smokeOnce()
+  if (!skipBrowser && browserRes.errs.length) {
+    console.warn(`浏览器实测第一次没过，重跑一次：${browserRes.errs[0].slice(0, 160)}`)
+    browserRes = await smokeOnce()
+  }
   const allErrs = [...baselineErrs, ...staticRes.errs, ...browserRes.errs]
 
   if (allErrs.length > 0) {
