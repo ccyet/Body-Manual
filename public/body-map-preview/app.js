@@ -8,6 +8,25 @@ const IS_STILL = params.get('still') === '1'
 if (IS_STILL) document.documentElement.classList.add('is-still')
 const manualClock = params.get('manualClock') === '1'
 
+// 在任何 URL 同步之前一次性快照初始查询参数，防止主题初始化或降级路径覆盖 ?p= / ?m=
+const INITIAL_QUERY = {
+  prob: params.get('p') || params.get('problem') || null,
+  card: params.get('m') || params.get('card') || null,
+  layer: params.get('layer') || null,
+  waitHi: params.get('waitHi') === '1',
+}
+
+function clampTimeoutParam(paramName, fallbackMs) {
+  const raw = Number(params.get(paramName))
+  if (!Number.isFinite(raw) || raw <= 0) return fallbackMs
+  return Math.min(60000, Math.max(120, Math.round(raw)))
+}
+
+const REQ_TIMEOUT_PACK_MS = clampTimeoutParam('packTimeoutMs', 8000)
+const REQ_TIMEOUT_GLB_MS = clampTimeoutParam('glbTimeoutMs', 20000)
+const REQ_TIMEOUT_MORPH_MS = clampTimeoutParam('morphTimeoutMs', 8000)
+const REQ_TIMEOUT_REGION_MS = clampTimeoutParam('regionTimeoutMs', 12000)
+
 const motionQuery = matchMedia('(prefers-reduced-motion: reduce)')
 let reducedMotion = motionQuery.matches || params.get('reducedMotion') === '1'
 if (reducedMotion) document.documentElement.classList.add('is-reduced-motion')
@@ -23,11 +42,16 @@ function isDataSaverEnabled() {
 const HOT_IDS = ['P08', 'P02', 'P03', 'R07', 'P05', 'P12', 'P14', 'P16']
 const $ = (id) => document.getElementById(id)
 
+let srAnnounceTimer = null
 function announceSr(text) {
   const el = $('sr-announcer')
   if (!el || !text) return
+  if (srAnnounceTimer) clearTimeout(srAnnounceTimer)
   el.textContent = ''
-  requestAnimationFrame(() => { el.textContent = text })
+  srAnnounceTimer = setTimeout(() => {
+    srAnnounceTimer = null
+    el.textContent = text
+  }, 16)
 }
 
 function setInertState(el, shouldBeInert) {
@@ -78,6 +102,62 @@ let inViewport = true
 let modelReady = false
 let isSoftwareGl = false
 let prewarmDone = false
+let isFallbackMode = false
+let isDataErrorMode = false
+let hasVitruvianMorph = false
+let uiBound = false
+let initialQueryApplied = false
+let urlStateReady = false
+let bootRunId = 0
+
+let posterHideTimer = null
+let prewarmTimerId = null
+let prewarmIdleId = null
+let prewarmResumeFn = null
+let morphLoadError = null
+const regionLoadErrors = {}
+
+let lastCalloutKey = ''
+let cachedCalloutW = 0
+let cachedCalloutH = 0
+
+function isStageActiveAndVisible() {
+  return inViewport && !document.hidden && !isFallbackMode && !isDataErrorMode
+}
+
+function resolveSafeInSiteEntryHref(rawHref, expectedType) {
+  const fallbackRel = expectedType === 'problem' ? '../索引_按问题.html' : '../索引_按部位.html'
+  const fallbackUrl = new URL(fallbackRel, location.href)
+  if (typeof rawHref !== 'string' || !rawHref.trim()) {
+    return fallbackUrl.pathname
+  }
+  try {
+    const trimmed = rawHref.trim()
+    // 拒绝协议相对路径（//evil.example）或显式跨协议前缀
+    if (/^\/\//.test(trimmed) || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+      return fallbackUrl.pathname
+    }
+    const siteRoot = new URL('../', location.href)
+    const resolved = new URL(trimmed, location.href)
+    if (resolved.origin !== location.origin || resolved.protocol !== location.protocol) {
+      return fallbackUrl.pathname
+    }
+    const rootPath = decodeURIComponent(siteRoot.pathname)
+    const decodedPath = decodeURIComponent(resolved.pathname)
+    const subDir = expectedType === 'problem' ? '问题/' : '肌群/'
+    const expectedPrefix = `${rootPath}${subDir}`
+    if (!decodedPath.startsWith(expectedPrefix)) {
+      return fallbackUrl.pathname
+    }
+    const rest = decodedPath.slice(expectedPrefix.length)
+    if (!rest || rest.includes('/') || rest.includes('..') || !/\.html$/i.test(rest)) {
+      return fallbackUrl.pathname
+    }
+    return `${resolved.pathname}${resolved.search}${resolved.hash}`
+  } catch {
+    return fallbackUrl.pathname
+  }
+}
 
 let curPoseT = 1.0              // 1.0 = 维特鲁威展臂默认态，0.0 = 自然垂臂站姿
 let poseFlight = null
@@ -551,23 +631,65 @@ function setupThree() {
 
   const io = new IntersectionObserver((entries) => {
     inViewport = entries[0]?.isIntersecting ?? true
-    if (inViewport) requestFrame()
+    handleStageVisibilityChange()
   }, { threshold: 0.05 })
   io.observe(shell)
 }
 
+function handleStageVisibilityChange() {
+  if (isStageActiveAndVisible()) {
+    if (prewarmResumeFn && !prewarmDone) {
+      const resume = prewarmResumeFn
+      prewarmResumeFn = null
+      resume()
+    }
+    if (modelReady) requestFrame()
+  } else {
+    cancelPendingFrame()
+    if (prewarmTimerId) {
+      clearTimeout(prewarmTimerId)
+      prewarmTimerId = null
+    }
+    if (prewarmIdleId && window.cancelIdleCallback) {
+      window.cancelIdleCallback(prewarmIdleId)
+      prewarmIdleId = null
+    }
+  }
+}
+
 function scheduleIdleTransparentPrewarm() {
-  if (isSoftwareGl || prewarmDone || IS_STILL) return
+  if (isSoftwareGl || prewarmDone || IS_STILL || isFallbackMode) return
   let idx = 0
   const scheduleNext = (fn) => {
-    if (window.requestIdleCallback) window.requestIdleCallback(fn, { timeout: 80 })
-    else setTimeout(fn, 16)
+    if (prewarmDone || isFallbackMode) return
+    if (!isStageActiveAndVisible()) {
+      prewarmResumeFn = () => scheduleNext(fn)
+      return
+    }
+    if (window.requestIdleCallback) {
+      prewarmIdleId = window.requestIdleCallback(() => {
+        prewarmIdleId = null
+        fn()
+      }, { timeout: 80 })
+    } else {
+      prewarmTimerId = setTimeout(() => {
+        prewarmTimerId = null
+        fn()
+      }, 16)
+    }
   }
 
   const runSlice = () => {
-    if (!renderer || !scene || !camera || prewarmDone) return
+    if (!renderer || !scene || !camera || prewarmDone || isFallbackMode) return
+    if (!isStageActiveAndVisible()) {
+      prewarmResumeFn = runSlice
+      return
+    }
     if (camFlight || poseFlight) {
-      setTimeout(runSlice, 80)
+      prewarmTimerId = setTimeout(() => {
+        prewarmTimerId = null
+        runSlice()
+      }, 80)
       return
     }
     const step = idx === 0 ? 1 : 6
@@ -599,9 +721,13 @@ function scheduleIdleTransparentPrewarm() {
       scheduleNext(runSlice)
     } else {
       prewarmDone = true
+      prewarmResumeFn = null
     }
   }
-  setTimeout(() => scheduleNext(runSlice), 80)
+  prewarmTimerId = setTimeout(() => {
+    prewarmTimerId = null
+    scheduleNext(runSlice)
+  }, 80)
 }
 
 function applyCameraViewOffset(shiftXRatio, shiftYRatio) {
@@ -679,6 +805,8 @@ function startPoseTransition(targetT, instant = false) {
   poseFlight = {
     t: 0,
     dur: 0.50,
+    createdAt: performance.now(),
+    firstTick: true,
     fromT: curPoseT,
     toT: targetT,
   }
@@ -688,20 +816,47 @@ function startPoseTransition(targetT, instant = false) {
 function markUserMovedView() {
   if (!userMovedView) {
     userMovedView = true
-    updateVitruvianVisibility()
-    updateResetViewVisibility()
+    syncStageChromeAndUrl({ replaceUrl: false })
     startPoseTransition(0.0, false)
   }
 }
 
+function syncStageChromeAndUrl({ replaceUrl = true } = {}) {
+  const has3dStage = Boolean(modelReady && !isFallbackMode && !isDataErrorMode)
+  const inDetail = Boolean(activeProblemId || pickedCardId)
+
+  const showHudBottom = has3dStage && !inDetail
+  const hudBottom = $('hud-bottom')
+  if (hudBottom) {
+    hudBottom.dataset.hidden = String(!showHudBottom)
+    setInertState(hudBottom, !showHudBottom)
+  }
+
+  const showResetPill = showHudBottom && (userMovedView || activeRegionFocusId !== null || activeLayer !== 'superficial')
+  const resetBtn = $('reset-view-btn')
+  if (resetBtn) {
+    resetBtn.dataset.show = String(showResetPill)
+    resetBtn.tabIndex = showResetPill ? 0 : -1
+    setInertState(resetBtn, !showResetPill)
+  }
+
+  const showVit = has3dStage && hasVitruvianMorph && !inDetail && !userMovedView && activeRegionFocusId === null
+  const vitLayer = $('vitruvian-layer')
+  if (vitLayer) {
+    vitLayer.dataset.show = String(showVit)
+  }
+
+  if (replaceUrl && urlStateReady) {
+    syncUrlState()
+  }
+}
+
 function updateResetViewVisibility() {
-  const show = !activeProblemId && !pickedCardId && (userMovedView || activeRegionFocusId !== null || activeLayer !== 'superficial')
-  $('reset-view-btn').dataset.show = String(show)
+  syncStageChromeAndUrl({ replaceUrl: false })
 }
 
 function updateVitruvianVisibility() {
-  const show = !activeProblemId && !pickedCardId && !userMovedView && activeRegionFocusId === null
-  $('vitruvian-layer').dataset.show = String(show)
+  syncStageChromeAndUrl({ replaceUrl: false })
 }
 
 function projectCoronalPoint(xWorld, yWorld) {
@@ -823,6 +978,9 @@ function renderVitruvianDiagram() {
 }
 
 function onResize() {
+  lastCalloutKey = ''
+  cachedCalloutW = 0
+  cachedCalloutH = 0
   if (!renderer || !camera) return
   const shell = $('stage-shell')
   const w = shell.clientWidth
@@ -1144,10 +1302,14 @@ function flyToPose(pose, instant = false) {
   }
 
   const cur = currentSpherical()
+  const wasInFlight = Boolean(camFlight)
   const dAz = Math.atan2(Math.sin(pose.az - cur.az), Math.cos(pose.az - cur.az))
   camFlight = {
     t: 0,
     dur: 0.50,
+    createdAt: performance.now(),
+    firstTick: true,
+    easeFn: wasInFlight ? easeStandard : easeOut,
     fromAz: cur.az,
     toAz: cur.az + dAz,
     fromEl: cur.el,
@@ -1270,8 +1432,7 @@ function flyToRegion(regionId, instant = false) {
   if (!reg) return
   activeRegionFocusId = regionId
   userMovedView = false
-  updateVitruvianVisibility()
-  updateResetViewVisibility()
+  syncStageChromeAndUrl()
   announceSr(`已推近至${reg.zh}分区`)
 
   if (!modelReady) return
@@ -1302,34 +1463,43 @@ function flyToRegion(regionId, instant = false) {
 }
 
 async function streamRegionDetail(regionId) {
-  if (!regionId || !modelReady || isSoftwareGl || window.innerWidth <= 820) return
+  if (!regionId || !modelReady || isFallbackMode || isSoftwareGl || window.innerWidth <= 820) return
   if (isDataSaverEnabled()) return // 省流量模式不自动拉高精度分包
   if (curPoseT > 0.02 || poseFlight) return
   if (loadedRegions.has(regionId)) return
   if (loadingRegions.has(regionId)) return loadingRegions.get(regionId)
 
   const url = `./${pack.regionModelPattern.replace('{id}', String(regionId))}`
-  const job = gltfLoader.loadAsync(url).then((gltf) => {
-    if (curPoseT > 0.02 || poseFlight) return
-    const byName = new Map()
-    gltf.scene.traverse((o) => {
-      if (o.isMesh) byName.set(o.userData?.name || o.name, o)
-    })
-    for (const b of bucketEntries) {
-      if (b.region !== regionId) continue
-      const hi = byName.get(b.name)
-      if (hi && hi.geometry) {
-        const prevGeo = b.mesh.geometry
-        b.mesh.geometry = hi.geometry
-        b.hiGeoActive = true
-        if (prevGeo !== b.lod0Geo) prevGeo.dispose()
+  const job = (async () => {
+    try {
+      const arrayBuf = await fetchBufferWithTimeout(url, REQ_TIMEOUT_REGION_MS)
+      if (!modelReady || isFallbackMode || curPoseT > 0.02 || poseFlight) return
+      const gltf = await gltfLoader.parseAsync(arrayBuf, './model/')
+      if (!modelReady || isFallbackMode || curPoseT > 0.02 || poseFlight) return
+      const byName = new Map()
+      gltf.scene.traverse((o) => {
+        if (o.isMesh) byName.set(o.userData?.name || o.name, o)
+      })
+      for (const b of bucketEntries) {
+        if (b.region !== regionId) continue
+        const hi = byName.get(b.name)
+        if (hi && hi.geometry) {
+          const prevGeo = b.mesh.geometry
+          b.mesh.geometry = hi.geometry
+          b.hiGeoActive = true
+          if (prevGeo !== b.lod0Geo) prevGeo.dispose()
+        }
       }
+      delete regionLoadErrors[regionId]
+      loadedRegions.add(regionId)
+      requestFrame()
+    } catch (err) {
+      // 分包失败或超时时保留低模 lod0Geo，并记录错误原因供诊断
+      regionLoadErrors[regionId] = String(err?.message || err || 'region_load_failed')
+    } finally {
+      loadingRegions.delete(regionId)
     }
-    loadedRegions.add(regionId)
-    requestFrame()
-  }).catch(() => {}).finally(() => {
-    loadingRegions.delete(regionId)
-  })
+  })()
 
   loadingRegions.set(regionId, job)
   return job
@@ -1691,9 +1861,10 @@ function rectOverlapArea(aLeft, aTop, aRight, aBottom, bLeft, bTop, bRight, bBot
 }
 
 function updateCalloutOverlay() {
+  if (!inViewport || document.hidden) return
   const layer = $('callout-layer')
   const targetCid = hoveredCardId || pickedCardId
-  if (!modelReady || !camera || !targetCid || !muscleMap[targetCid]) {
+  if (!modelReady || isFallbackMode || !camera || !targetCid || !muscleMap[targetCid]) {
     layer.dataset.show = 'false'
     return
   }
@@ -1722,8 +1893,21 @@ function updateCalloutOverlay() {
   // 手机端单块选中时底卡已完整列出标题与细分肌束，浮标使用简洁名称并放到肌肉外侧，绝不压住被选中肌肉
   const displayTitle = (isMobile && pickedCardId) ? `${m.common.zh} · ${compactShort}` : label
   const showSub = !isMobile && Boolean(extraNote)
-  $('callout-name').textContent = displayTitle
-  $('callout-sub').textContent = showSub ? extraNote : ''
+  const subText = showSub ? extraNote : ''
+  const nextCalloutKey = `${targetCid}|${isMobile ? 'm' : 'd'}|${displayTitle}|${subText}`
+  const pill = $('callout-pill')
+  if (nextCalloutKey !== lastCalloutKey) {
+    $('callout-name').textContent = displayTitle
+    $('callout-sub').textContent = subText
+    lastCalloutKey = nextCalloutKey
+    const measuredRect = pill.getBoundingClientRect()
+    cachedCalloutW = measuredRect.width
+    cachedCalloutH = measuredRect.height
+  } else if (cachedCalloutW <= 40 || cachedCalloutH <= 18) {
+    const measuredRect = pill.getBoundingClientRect()
+    cachedCalloutW = measuredRect.width
+    cachedCalloutH = measuredRect.height
+  }
 
   // 计算目标肌群在屏幕上的真实二维包围盒与轮廓采样点，确保引线标签摆在肌肉旁边零遮挡
   let mMinX = baseAx - 12, mMaxX = baseAx + 12, mMinY = baseAy - 12, mMaxY = baseAy + 12
@@ -1746,12 +1930,9 @@ function updateCalloutOverlay() {
     }
   }
 
-  const pill = $('callout-pill')
-  const sRect = shell.getBoundingClientRect()
-  const measuredRect = pill.getBoundingClientRect()
   const estW = Math.min(isMobile ? 184 : 256, Math.max(isMobile ? 116 : 148, displayTitle.length * (isMobile ? 12.0 : 13.8) + 24))
-  const pillW = measuredRect.width > 40 ? Math.min(isMobile ? 196 : 264, measuredRect.width) : estW
-  const pillH = measuredRect.height > 18 ? measuredRect.height : (showSub ? 50 : (isMobile ? 29 : 34))
+  const pillW = cachedCalloutW > 40 ? Math.min(isMobile ? 196 : 264, cachedCalloutW) : estW
+  const pillH = cachedCalloutH > 18 ? cachedCalloutH : (showSub ? 50 : (isMobile ? 29 : 34))
 
   const L = getStageLayoutRects()
   const safeLeft = isMobile ? 12 : (L.panelRight + 16)
@@ -1835,23 +2016,52 @@ function updateCalloutOverlay() {
   layer.dataset.show = 'true'
 }
 
-// ---------- 按需渲染循环 ----------
+// ---------- 按需渲染循环（单一去重续帧入口，确保每个 rAF 时间戳最多执行一次） ----------
 let rafId = 0
 let lastRafTs = 0
+let inRafStep = false
+let needsNextFrame = false
+
+function cancelPendingFrame() {
+  if (rafId) {
+    cancelAnimationFrame(rafId)
+    rafId = 0
+  }
+  needsNextFrame = false
+  lastRafTs = 0
+}
 
 function requestFrame() {
-  if (manualClock || !inViewport || rafId) return
-  lastRafTs = performance.now()
+  if (manualClock || !isStageActiveAndVisible()) return
+  if (inRafStep) {
+    needsNextFrame = true
+    return
+  }
+  if (rafId) return
+  if (lastRafTs === 0) lastRafTs = performance.now()
   rafId = requestAnimationFrame(onRaf)
 }
 
 function onRaf(now) {
   rafId = 0
+  if (manualClock || !isStageActiveAndVisible()) {
+    lastRafTs = 0
+    return
+  }
   const dt = Math.min(1.0, Math.max(0.001, (now - lastRafTs) / 1000))
   lastRafTs = now
-  const keepAlive = stepSimulation(dt)
-  if (keepAlive && !manualClock && inViewport) {
-    rafId = requestAnimationFrame(onRaf)
+  inRafStep = true
+  needsNextFrame = false
+  let keepAlive = false
+  try {
+    keepAlive = stepSimulation(dt)
+  } finally {
+    inRafStep = false
+  }
+  if (keepAlive || needsNextFrame) {
+    requestFrame()
+  } else {
+    lastRafTs = 0
   }
 }
 
@@ -1868,7 +2078,14 @@ function stepSimulation(dtSec) {
   }
 
   if (poseFlight) {
-    poseFlight.t += dtSec
+    let fDt = dtSec
+    if (!manualClock && poseFlight.firstTick) {
+      poseFlight.firstTick = false
+      fDt = Math.min(dtSec, Math.max(0.001, (performance.now() - poseFlight.createdAt) / 1000))
+    } else {
+      poseFlight.firstTick = false
+    }
+    poseFlight.t += fDt
     const p = Math.min(1, poseFlight.t / poseFlight.dur)
     const e = easeOut(p)
     applyPoseMorph(poseFlight.fromT + (poseFlight.toT - poseFlight.fromT) * e)
@@ -1877,9 +2094,16 @@ function stepSimulation(dtSec) {
   }
 
   if (camFlight) {
-    camFlight.t += dtSec
+    let fDt = dtSec
+    if (!manualClock && camFlight.firstTick) {
+      camFlight.firstTick = false
+      fDt = Math.min(dtSec, Math.max(0.001, (performance.now() - camFlight.createdAt) / 1000))
+    } else {
+      camFlight.firstTick = false
+    }
+    camFlight.t += fDt
     const p = Math.min(1, camFlight.t / camFlight.dur)
-    const e = easeOut(p)
+    const e = (camFlight.easeFn || easeOut)(p)
     const az = camFlight.fromAz + (camFlight.toAz - camFlight.fromAz) * e
     const el = camFlight.fromEl + (camFlight.toEl - camFlight.fromEl) * e
     const dist = camFlight.fromDist + (camFlight.toDist - camFlight.fromDist) * e
@@ -1997,7 +2221,7 @@ function setHoveredCard(cid) {
 }
 
 function syncUrlState() {
-  if (IS_STILL) return
+  if (IS_STILL || !urlStateReady) return
   const u = new URL(location.href)
   if (activeProblemId) u.searchParams.set('p', activeProblemId)
   else { u.searchParams.delete('p'); u.searchParams.delete('problem') }
@@ -2069,13 +2293,13 @@ function makeMuscleChip(m) {
     activeProblemId = null
     litCardsInProblem = new Set()
     syncSelectedProblemChipStates()
-    if (drawerOpen && window.innerWidth <= 820) setDrawerOpen(false)
     selectSingleMuscle(m.id, false)
   })
   return btn
 }
 
 function renderCategoryTabs() {
+  if (!pack) return
   const counts = {}
   for (const p of pack.problems) counts[p.category] = (counts[p.category] || 0) + 1
   const tabs = [
@@ -2123,6 +2347,7 @@ function renderCategoryTabs() {
 
 function renderRegionChips() {
   const wrap = $('region-chips')
+  if (!wrap || !pack) return
   const show = !searchQuery.trim() && activeCat === '按部位'
   wrap.hidden = !show
   if (!show) return
@@ -2141,14 +2366,21 @@ function renderRegionChips() {
         renderRegionChips()
         renderDrawerChips()
         if (r.id > 0) {
+          clearStaggerTimers()
           activeProblemId = null
           pickedCardId = null
+          hoveredCardId = null
           litCardsInProblem = new Set()
           document.body.classList.remove('has-active-problem', 'has-picked-card')
           $('active-box').dataset.open = 'false'
           setInertState($('active-box'), true)
+          $('picked-detail-shell').dataset.open = 'false'
+          setInertState($('picked-detail-shell'), true)
+          $('callout-layer').dataset.show = 'false'
           syncSelectedProblemChipStates()
           flyToRegion(r.id, false)
+        } else if (activeProblemId || pickedCardId || activeRegionFocusId !== null) {
+          resetToFullBody(false)
         }
       })
       return b
@@ -2182,6 +2414,7 @@ function renderFallbackRegions() {
 }
 
 function getFilteredDrawerItems() {
+  if (!pack) return { mode: 'empty', problems: [], muscles: [] }
   const q = searchQuery.trim().toLowerCase()
   if (q) {
     const matchedProbs = pack.problems.filter((p) =>
@@ -2212,6 +2445,7 @@ function getFilteredDrawerItems() {
 }
 
 function renderDrawerChips() {
+  if (!pack) return
   const wrap = $('all-chips')
   const { problems: pList, muscles: mList } = getFilteredDrawerItems()
   const nodes = [
@@ -2268,6 +2502,7 @@ function setMobileSheetMode(mode, adjustCam = true) {
 function selectProblem(pid, instant = false) {
   const prob = problemMap[pid]
   if (!prob) return
+  const focusWasInDrawer = Boolean($('drawer-shell')?.contains(document.activeElement))
   clearStaggerTimers()
   userMovedView = false
   activeRegionFocusId = null
@@ -2278,15 +2513,12 @@ function selectProblem(pid, instant = false) {
 
   document.body.classList.add('has-active-problem')
   document.body.classList.remove('has-picked-card')
-  $('hud-bottom').dataset.hidden = 'true'
-  setInertState($('hud-bottom'), true)
   $('picked-detail-shell').dataset.open = 'false'
   setInertState($('picked-detail-shell'), true)
   $('pd-close').textContent = '收起单看'
   document.querySelector('.ap-head').hidden = false
   $('ap-caption').hidden = false
   $('ap-actions').hidden = false
-  updateVitruvianVisibility()
   setMobileSheetMode('peek', false)
   syncSelectedProblemChipStates()
 
@@ -2294,11 +2526,11 @@ function selectProblem(pid, instant = false) {
   $('ap-kicker').textContent = `${prob.category}问题 · 证据等级 ${prob.evidence}`
   $('ap-title').textContent = titles
   $('ap-caption').textContent = `这 ${prob.muscles.length} 处和它有关，点一处单独看：`
-  $('ap-link').href = prob.link
+  $('ap-link').href = resolveSafeInSiteEntryHref(prob.link, 'problem')
   $('ap-link').innerHTML = `看这一条的自查和练法 <span aria-hidden="true">→</span>`
 
   const ul = $('ap-muscles')
-  const startAllLit = instant || reducedMotion || IS_STILL
+  const startAllLit = instant || reducedMotion || IS_STILL || isFallbackMode
   litCardsInProblem = startAllLit ? new Set(prob.muscles) : new Set()
 
   ul.replaceChildren(
@@ -2330,10 +2562,13 @@ function selectProblem(pid, instant = false) {
 
   $('active-box').dataset.open = 'true'
   setInertState($('active-box'), false)
-  syncUrlState()
+  syncStageChromeAndUrl()
+  if (focusWasInDrawer && !instant) {
+    $('ap-reset')?.focus({ preventScroll: true })
+  }
   announceSr(`已选困扰：${titles}，点亮 ${prob.muscles.length} 处关联结构`)
 
-  if (!modelReady && document.body.dataset.mode !== 'fallback' && !IS_STILL) {
+  if (!modelReady && !isFallbackMode && !IS_STILL) {
     const hint = $('load-hint')
     hint.textContent = '正在加载三维模型，可先看关联部位或进入条目'
     hint.dataset.show = 'true'
@@ -2377,6 +2612,9 @@ function selectProblem(pid, instant = false) {
 function selectSingleMuscle(mid, instant = false) {
   const m = muscleMap[mid]
   if (!m) return
+  const focusWasInDrawer = Boolean($('drawer-shell')?.contains(document.activeElement))
+  if (drawerOpen) setDrawerOpen(false)
+
   if (activeProblemId && problemMap[activeProblemId]) {
     clearStaggerTimers()
     litCardsInProblem = new Set(problemMap[activeProblemId].muscles)
@@ -2389,7 +2627,9 @@ function selectSingleMuscle(mid, instant = false) {
   hoveredCardId = null
   suppressHoverUntil = performance.now() + 260
   document.body.classList.add('has-picked-card')
-  updateVitruvianVisibility()
+  if (!activeProblemId) {
+    document.body.classList.remove('has-active-problem')
+  }
   syncSelectedProblemChipStates()
 
   const reg = regionMap[m.region]
@@ -2405,9 +2645,10 @@ function selectSingleMuscle(mid, instant = false) {
       b.dataset.hover = 'false'
     }
   } else {
-    $('hud-bottom').dataset.hidden = 'true'
-    setInertState($('hud-bottom'), true)
     document.querySelector('.ap-head').hidden = true
+    $('ap-kicker').textContent = ''
+    $('ap-title').textContent = ''
+    $('ap-caption').textContent = ''
     $('ap-caption').hidden = true
     $('pd-close').textContent = '回到全身'
     $('ap-muscles').replaceChildren()
@@ -2423,7 +2664,7 @@ function selectSingleMuscle(mid, instant = false) {
   $('pd-kicker').textContent = `${reg ? reg.zh : '部位'} · 肌群卡 ${m.id}`
   $('pd-name').textContent = label
   $('pd-note').textContent = extraNote || ''
-  $('pd-link').href = m.link
+  $('pd-link').href = resolveSafeInSiteEntryHref(m.link, 'muscle')
 
   const otherProbs = m.problems.filter((pid) => pid !== activeProblemId)
   const probsWrap = $('pd-probs')
@@ -2450,8 +2691,18 @@ function selectSingleMuscle(mid, instant = false) {
 
   $('picked-detail-shell').dataset.open = 'true'
   setInertState($('picked-detail-shell'), false)
-  syncUrlState()
+  syncStageChromeAndUrl()
+  if (focusWasInDrawer && !instant) {
+    $('pd-close')?.focus({ preventScroll: true })
+  }
   announceSr(`正在单看肌群：${label}`)
+
+  if (!modelReady && !isFallbackMode && !IS_STILL) {
+    const hint = $('load-hint')
+    hint.textContent = '正在加载三维模型，可先看部位说明或进入条目'
+    hint.dataset.show = 'true'
+    return
+  }
 
   if (modelReady) {
     startPoseTransition(0.0, instant)
@@ -2484,7 +2735,7 @@ function closePickedDetail(instant = false) {
   if (window.innerWidth <= 820) {
     setMobileSheetMode('peek', false)
   }
-  syncUrlState()
+  syncStageChromeAndUrl()
   announceSr(`已回到困扰：${shortProblemTitle(prob)}全部点亮视图`)
 
   if (modelReady) {
@@ -2495,6 +2746,14 @@ function closePickedDetail(instant = false) {
 }
 
 function resetToFullBody(instant = false) {
+  const wasNonDefault = Boolean(
+    activeProblemId ||
+    pickedCardId ||
+    hoveredCardId ||
+    activeRegionFocusId !== null ||
+    userMovedView ||
+    activeLayer !== 'superficial',
+  )
   clearStaggerTimers()
   activeProblemId = null
   pickedCardId = null
@@ -2503,22 +2762,27 @@ function resetToFullBody(instant = false) {
   headClippedByCrop = false
   litCardsInProblem = new Set()
   userMovedView = false
+
+  if (activeLayer !== 'superficial') {
+    setLayer('superficial', instant, false)
+  }
+
   document.body.classList.remove('has-active-problem', 'has-picked-card')
   $('active-box').dataset.open = 'false'
   setInertState($('active-box'), true)
   document.querySelector('.ap-head').hidden = false
   $('ap-caption').hidden = false
+  $('ap-actions').hidden = false
   $('pd-close').textContent = '收起单看'
   $('picked-detail-shell').dataset.open = 'false'
   setInertState($('picked-detail-shell'), true)
-  $('hud-bottom').dataset.hidden = 'false'
-  setInertState($('hud-bottom'), false)
   $('callout-layer').dataset.show = 'false'
-  updateResetViewVisibility()
   syncSelectedProblemChipStates()
-  updateVitruvianVisibility()
-  syncUrlState()
-  announceSr('已回到全身默认视图')
+  syncStageChromeAndUrl()
+
+  if (wasNonDefault) {
+    announceSr('已回到全身默认视图')
+  }
 
   if (modelReady) {
     startPoseTransition(1.0, instant)
@@ -2527,7 +2791,7 @@ function resetToFullBody(instant = false) {
   }
 }
 
-function setLayer(layerMode, instant = false) {
+function setLayer(layerMode, instant = false, announce = true) {
   if (!['superficial', 'deep', 'bone'].includes(layerMode)) return
   activeLayer = layerMode
   const buttons = [...$('layer-seg').querySelectorAll('button')]
@@ -2543,8 +2807,8 @@ function setLayer(layerMode, instant = false) {
   })
   const stepPx = window.innerWidth <= 820 ? 66 : 74
   $('seg-thumb').style.transform = `translateX(${activeIdx * stepPx}px)`
-  updateResetViewVisibility()
-  announceSr(`已切换至${labelZh}层次`)
+  syncStageChromeAndUrl({ replaceUrl: false })
+  if (announce) announceSr(`已切换至${labelZh}层次`)
   if (modelReady) updateBucketTargets(instant)
 }
 
@@ -2564,85 +2828,258 @@ function syncStageStyleWithTheme(isDark, instant = false) {
 }
 
 function setTheme(mode, instant = false, persist = false) {
-  const apply = () => {
-    const isDark = mode === 'dark'
-    document.documentElement.classList.toggle('theme-dark', isDark)
-    document.documentElement.classList.toggle('theme-light', !isDark)
-    const btn = $('theme-toggle')
-    if (btn) btn.textContent = isDark ? '深色外观' : '浅色外观'
-    if (persist) {
-      try { localStorage.setItem('vitepress-theme-appearance', isDark ? 'dark' : 'light') } catch {}
-    }
-    syncStageStyleWithTheme(isDark, instant)
-    syncUrlState()
+  const isDark = mode === 'dark'
+  document.documentElement.classList.toggle('theme-dark', isDark)
+  document.documentElement.classList.toggle('theme-light', !isDark)
+  const btn = $('theme-toggle')
+  if (btn) btn.textContent = isDark ? '深色外观' : '浅色外观'
+  if (persist) {
+    try { localStorage.setItem('vitepress-theme-appearance', isDark ? 'dark' : 'light') } catch {}
   }
-  if (!IS_STILL && !instant && !reducedMotion && document.startViewTransition) {
-    document.startViewTransition(apply)
-  } else {
-    apply()
+  syncStageStyleWithTheme(isDark, instant)
+  syncUrlState()
+}
+
+function cancelAll3dAsyncWork() {
+  cancelPendingFrame()
+  if (posterHideTimer) {
+    clearTimeout(posterHideTimer)
+    posterHideTimer = null
+  }
+  if (prewarmTimerId) {
+    clearTimeout(prewarmTimerId)
+    prewarmTimerId = null
+  }
+  if (prewarmIdleId && window.cancelIdleCallback) {
+    window.cancelIdleCallback(prewarmIdleId)
+    prewarmIdleId = null
+  }
+  prewarmResumeFn = null
+  if (deferredStreamTimer) {
+    clearTimeout(deferredStreamTimer)
+    deferredStreamTimer = null
+  }
+  clearStaggerTimers()
+  if (activeProblemId && problemMap[activeProblemId]) {
+    litCardsInProblem = new Set(problemMap[activeProblemId].muscles)
+    for (const b of $('ap-muscles').querySelectorAll('button')) {
+      b.dataset.lit = 'true'
+      b.dataset.flash = 'false'
+    }
+  }
+  modelReady = false
+  prewarmDone = false
+  camFlight = null
+  poseFlight = null
+  mobileSpinVel = 0
+  hoveredCardId = null
+  activeRegionFocusId = null
+  userMovedView = false
+  headClippedByCrop = false
+  lastCalloutKey = ''
+  cachedCalloutW = 0
+  cachedCalloutH = 0
+  $('callout-layer').dataset.show = 'false'
+  $('callout-name').textContent = ''
+  $('callout-sub').textContent = ''
+  $('load-track').dataset.active = 'false'
+  $('load-hint').dataset.show = 'false'
+  $('vitruvian-layer').dataset.show = 'false'
+}
+
+function snapActiveAnimationsToEnd() {
+  mobileSpinVel = 0
+
+  if (poseFlight) {
+    const targetPoseT = poseFlight.toT
+    poseFlight = null
+    applyPoseMorph(targetPoseT)
+  }
+
+  if (camFlight && camera && controls) {
+    const f = camFlight
+    camFlight = null
+    applySphericalPose(f.toAz, f.toEl, f.toDist, f.toTgt, f.toShiftX, f.toShiftY)
+    controls.update()
+    if (!activeProblemId && !pickedCardId && !userMovedView && activeRegionFocusId === null) {
+      renderVitruvianDiagram()
+    }
+  }
+
+  if (staggerTimers.length > 0 || staggerQueue.length > 0) {
+    clearStaggerTimers()
+    if (activeProblemId && problemMap[activeProblemId]) {
+      litCardsInProblem = new Set(problemMap[activeProblemId].muscles)
+      for (const b of $('ap-muscles').querySelectorAll('button')) {
+        b.dataset.lit = 'true'
+        b.dataset.flash = 'false'
+      }
+    }
+  }
+
+  if (posterHideTimer && modelReady && !isFallbackMode && !isDataErrorMode) {
+    clearTimeout(posterHideTimer)
+    posterHideTimer = null
+    $('poster-img').classList.add('is-hidden')
+    $('poster-img').style.display = 'none'
+  }
+
+  if (modelReady && renderer && scene && camera) {
+    updateBucketTargets(true)
+    renderer.render(scene, camera)
+    updateCalloutOverlay()
   }
 }
 
 function enterFallbackMode() {
+  isFallbackMode = true
+  isDataErrorMode = false
+  cancelAll3dAsyncWork()
   if (renderer) {
-    renderer.dispose()
+    try { renderer.dispose() } catch {}
     renderer = null
   }
+  scene = null
+  camera = null
+  controls = null
+
   const isDark = document.documentElement.classList.contains('theme-dark')
-  $('gl-canvas').style.display = 'none'
-  $('vitruvian-layer').dataset.show = 'false'
+  const canvas = $('gl-canvas')
+  canvas.classList.remove('is-ready')
+  canvas.style.display = 'none'
+
   const posterEl = $('poster-img')
   posterEl.src = isDark ? './model/poster-dark.webp' : './model/poster.webp'
   posterEl.style.display = ''
   posterEl.classList.remove('is-hidden')
-  $('hud-bottom').dataset.hidden = 'true'
-  setInertState($('hud-bottom'), true)
+
+  $('fb-note').textContent = '当前环境已切换为静态人体视图，可直接在左侧选常见困扰，或按下面 7 个身体分区查 34 张肌群卡：'
+  $('fb-regions').hidden = false
+  $('fb-error-actions').hidden = true
   $('fallback-box').hidden = false
   document.body.dataset.mode = 'fallback'
   renderFallbackRegions()
+  syncStageChromeAndUrl({ replaceUrl: false })
 
   window.__bodyMap = {
     ready: true,
+    mode: 'fallback',
     isSoftwareGl: true,
+    isPrewarmed: () => false,
     isDataSaver: () => isDataSaverEnabled(),
+    validateEntryHref: (href, kind) => resolveSafeInSiteEntryHref(href, kind),
     getState: () => ({
       mode: document.body.dataset.mode,
+      ready: true,
       stageStyle,
+      reducedMotion,
       poseT: +curPoseT.toFixed(3),
       activeProblemId,
       pickedCardId,
       hoveredCardId,
+      activeRegionFocusId,
       activeLayer,
       sheetMode,
+      drawerOpen,
       litCount: litCardsInProblem.size,
-      vitruvianVisible: false,
-      calloutVisible: false,
-      calloutText: '',
+      loadedRegions: [],
+      regionLoadErrors: { ...regionLoadErrors },
+      vitruvianVisible: $('vitruvian-layer').dataset.show === 'true',
+      calloutVisible: $('callout-layer').dataset.show === 'true',
+      calloutText: $('callout-name').textContent,
       camPos: null,
     }),
     selectProblem: (id, inst = false) => selectProblem(id, inst),
     selectSingleMuscle: (id, inst = false) => selectSingleMuscle(id, inst),
     closePickedDetail: (inst = false) => closePickedDetail(inst),
     resetToFullBody: (inst = false) => resetToFullBody(inst),
+    setMobileSheetMode: (m) => setMobileSheetMode(m, false),
+    setDrawerOpen: (on) => setDrawerOpen(on),
     setTheme: (m) => setTheme(m, true, true),
     getRenderInfo: () => ({ calls: 0, triangles: 0 }),
   }
   document.body.dataset.ready = '1'
 }
 
+function enterDataErrorMode(err) {
+  isDataErrorMode = true
+  isFallbackMode = false
+  cancelAll3dAsyncWork()
+  bindUI()
+
+  const errMsg = String(err?.message || err || 'pack_load_failed')
+  const isDark = document.documentElement.classList.contains('theme-dark')
+  const canvas = $('gl-canvas')
+  canvas.classList.remove('is-ready')
+  canvas.style.display = 'none'
+
+  const posterEl = $('poster-img')
+  posterEl.src = isDark ? './model/poster-dark.webp' : './model/poster.webp'
+  posterEl.style.display = ''
+  posterEl.classList.remove('is-hidden')
+
+  $('fb-note').textContent = '索引数据加载未完成，请点击下方按钮重新加载，或直接打开问题与部位目录：'
+  $('fb-regions').hidden = true
+  $('fb-error-actions').hidden = false
+  $('fallback-box').hidden = false
+  document.body.dataset.mode = 'error'
+  document.body.dataset.ready = '0'
+  syncStageChromeAndUrl({ replaceUrl: false })
+
+  window.__bodyMap = {
+    ready: false,
+    mode: 'error',
+    error: errMsg,
+    isPrewarmed: () => false,
+    retry: () => retryBoot(),
+    getState: () => ({
+      mode: 'error',
+      ready: false,
+      error: errMsg,
+      stageStyle,
+    }),
+    getRenderInfo: () => ({ calls: 0, triangles: 0 }),
+  }
+}
+
+function retryBoot() {
+  isDataErrorMode = false
+  isFallbackMode = false
+  $('fallback-box').hidden = true
+  $('fb-error-actions').hidden = true
+  $('gl-canvas').style.display = ''
+  document.body.dataset.mode = 'loading'
+  document.body.dataset.ready = '0'
+  return boot().catch((err) => {
+    console.error(err)
+    if (!pack) enterDataErrorMode(err)
+    else enterFallbackMode()
+  })
+}
+
 function bindUI() {
+  if (uiBound) return
+  uiBound = true
+
+  document.addEventListener('visibilitychange', handleStageVisibilityChange)
+
   motionQuery.addEventListener('change', (ev) => {
-    reducedMotion = ev.matches || params.get('reducedMotion') === '1'
+    const nextReduced = ev.matches || params.get('reducedMotion') === '1'
+    const becameReduced = nextReduced && !reducedMotion
+    reducedMotion = nextReduced
     document.documentElement.classList.toggle('is-reduced-motion', reducedMotion)
-    if (reducedMotion) {
-      camFlight = null
-      poseFlight = null
+    if (reducedMotion || becameReduced) {
+      snapActiveAnimationsToEnd()
     }
   })
 
   $('theme-toggle').addEventListener('click', () => {
     const next = document.documentElement.classList.contains('theme-dark') ? 'light' : 'dark'
     setTheme(next, false, true)
+  })
+
+  $('retry-data-btn')?.addEventListener('click', () => {
+    retryBoot()
   })
 
   $('focus-filter-btn').addEventListener('click', () => {
@@ -2680,7 +3117,12 @@ function bindUI() {
     ro.observe($('problem-bar'))
   }
 
-  $('problem-search').addEventListener('input', (e) => {
+  let isImeComposing = false
+  const searchInput = $('problem-search')
+  searchInput.addEventListener('compositionstart', () => { isImeComposing = true })
+  searchInput.addEventListener('compositionend', () => { isImeComposing = false })
+
+  searchInput.addEventListener('input', (e) => {
     searchQuery = e.target.value
     $('clear-search').hidden = !searchQuery.length
     renderCategoryTabs()
@@ -2688,7 +3130,8 @@ function bindUI() {
     renderDrawerChips()
   })
 
-  $('problem-search').addEventListener('keydown', (e) => {
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.isComposing || isImeComposing || e.keyCode === 229) return
     if (e.key === 'Enter') {
       const { problems: pList, muscles: mList } = getFilteredDrawerItems()
       if (pList.length > 0) {
@@ -2697,13 +3140,14 @@ function bindUI() {
       } else if (mList.length > 0) {
         e.preventDefault()
         activeProblemId = null
+        litCardsInProblem = new Set()
         selectSingleMuscle(mList[0].id, false)
       }
     } else if (e.key === 'Escape' && searchQuery.length > 0) {
       e.preventDefault()
       e.stopPropagation()
       searchQuery = ''
-      $('problem-search').value = ''
+      searchInput.value = ''
       $('clear-search').hidden = true
       renderCategoryTabs()
       renderRegionChips()
@@ -2713,39 +3157,72 @@ function bindUI() {
 
   $('clear-search').addEventListener('click', () => {
     searchQuery = ''
-    $('problem-search').value = ''
+    searchInput.value = ''
     $('clear-search').hidden = true
     renderCategoryTabs()
     renderRegionChips()
     renderDrawerChips()
-    $('problem-search').focus()
+    searchInput.focus()
   })
 
   $('ap-reset').addEventListener('click', () => resetToFullBody(false))
   $('pd-close').addEventListener('click', () => closePickedDetail(false))
 
-  $('sheet-grabber').addEventListener('click', () => {
-    setMobileSheetMode(sheetMode === 'peek' ? 'expanded' : 'peek', true)
+  // 手机把手：仅在把手设置 touch-action:none 并捕获指针，支持慢滑/快滑展开与收起，保留内容区正常滚动，拖动结束后抑制合成 click
+  const grabber = $('sheet-grabber')
+  let grabberDrag = null
+  let suppressGrabberClickUntil = 0
+
+  grabber.addEventListener('pointerdown', (e) => {
+    if (window.innerWidth > 820) return
+    grabberDrag = {
+      id: e.pointerId,
+      startY: e.clientY,
+      moved: false,
+      toggled: false,
+    }
+    try { grabber.setPointerCapture(e.pointerId) } catch {}
   })
 
-  const innerSheet = $('active-inner')
-  let sheetTouchY0 = null
-  innerSheet.addEventListener('pointerdown', (e) => {
-    if (window.innerWidth <= 820) sheetTouchY0 = e.clientY
-  })
-  innerSheet.addEventListener('pointermove', (e) => {
-    if (sheetTouchY0 === null || window.innerWidth > 820) return
-    const dy = e.clientY - sheetTouchY0
-    if (dy < -22 && sheetMode === 'peek') {
-      sheetTouchY0 = null
-      setMobileSheetMode('expanded', true)
-    } else if (dy > 26 && sheetMode === 'expanded' && innerSheet.scrollTop <= 0) {
-      sheetTouchY0 = null
-      setMobileSheetMode('peek', true)
+  grabber.addEventListener('pointermove', (e) => {
+    if (!grabberDrag || e.pointerId !== grabberDrag.id || window.innerWidth > 820) return
+    const dy = e.clientY - grabberDrag.startY
+    if (Math.abs(dy) > 5) grabberDrag.moved = true
+    if (!grabberDrag.toggled) {
+      if (dy <= -18 && sheetMode === 'peek') {
+        grabberDrag.toggled = true
+        suppressGrabberClickUntil = performance.now() + 450
+        setMobileSheetMode('expanded', true)
+      } else if (dy >= 18 && sheetMode === 'expanded') {
+        grabberDrag.toggled = true
+        suppressGrabberClickUntil = performance.now() + 450
+        setMobileSheetMode('peek', true)
+      }
     }
   })
-  innerSheet.addEventListener('pointerup', () => { sheetTouchY0 = null })
-  innerSheet.addEventListener('pointercancel', () => { sheetTouchY0 = null })
+
+  const finishGrabberDrag = (e) => {
+    if (!grabberDrag || (e && e.pointerId !== undefined && e.pointerId !== grabberDrag.id)) return
+    if (grabberDrag.moved || grabberDrag.toggled) {
+      suppressGrabberClickUntil = performance.now() + 450
+    }
+    try {
+      if (grabber.hasPointerCapture?.(grabberDrag.id)) {
+        grabber.releasePointerCapture(grabberDrag.id)
+      }
+    } catch {}
+    grabberDrag = null
+  }
+  grabber.addEventListener('pointerup', finishGrabberDrag)
+  grabber.addEventListener('pointercancel', finishGrabberDrag)
+
+  grabber.addEventListener('click', (e) => {
+    if (performance.now() < suppressGrabberClickUntil) {
+      e.preventDefault()
+      return
+    }
+    setMobileSheetMode(sheetMode === 'peek' ? 'expanded' : 'peek', true)
+  })
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
@@ -2756,10 +3233,7 @@ function bindUI() {
         e.preventDefault()
         setDrawerOpen(false)
         $('more-toggle')?.focus()
-      } else if (activeProblemId || activeRegionFocusId !== null) {
-        e.preventDefault()
-        resetToFullBody(false)
-      } else if (userMovedView || activeLayer !== 'superficial') {
+      } else if (activeProblemId || activeRegionFocusId !== null || userMovedView || activeLayer !== 'superficial') {
         e.preventDefault()
         resetToFullBody(false)
       }
@@ -2770,53 +3244,75 @@ function bindUI() {
     b.addEventListener('click', () => setLayer(b.dataset.layer, false))
   }
 
-  $('reset-view-btn').addEventListener('click', () => {
-    userMovedView = false
-    activeRegionFocusId = null
-    setLayer('superficial', false)
-    updateVitruvianVisibility()
-    startPoseTransition(1.0, false)
-    frameVitruvianDefault(false)
-    updateResetViewVisibility()
-  })
+  $('reset-view-btn').addEventListener('click', () => resetToFullBody(false))
 }
 
-async function fetchModelBufferWithProgress(url, expectedBytes) {
+async function fetchJsonWithTimeout(url, timeoutMs) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(new Error(`数据请求超时 (${timeoutMs}ms)`)), timeoutMs)
+  try {
+    const resp = await fetch(url, { signal: ctrl.signal })
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+    return await resp.json()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function fetchBufferWithTimeout(url, timeoutMs) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(new Error(`资源请求超时 (${timeoutMs}ms)`)), timeoutMs)
+  try {
+    const resp = await fetch(url, { signal: ctrl.signal })
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+    return await resp.arrayBuffer()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function fetchModelBufferWithProgress(url, expectedBytes, timeoutMs = REQ_TIMEOUT_GLB_MS) {
   const track = $('load-track')
   const bar = $('load-bar')
   if (!IS_STILL) {
     track.dataset.active = 'true'
     bar.style.transform = 'scaleX(0.06)'
   }
-  const resp = await fetch(url)
-  if (!resp.ok) throw new Error(`模型下载失败 (${resp.status})`)
-  const total = Number(resp.headers.get('content-length')) || expectedBytes || 1097788
-  if (!resp.body) {
-    const buf = await resp.arrayBuffer()
-    bar.style.transform = 'scaleX(1)'
-    return buf
-  }
-  const reader = resp.body.getReader()
-  const chunks = []
-  let received = 0
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    chunks.push(value)
-    received += value.byteLength
-    if (!IS_STILL) {
-      const ratio = Math.min(0.95, Math.max(0.08, received / total))
-      bar.style.transform = `scaleX(${ratio.toFixed(3)})`
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(new Error(`主模型下载超时 (${timeoutMs}ms)`)), timeoutMs)
+  try {
+    const resp = await fetch(url, { signal: ctrl.signal })
+    if (!resp.ok) throw new Error(`模型下载失败 (${resp.status})`)
+    const total = Number(resp.headers.get('content-length')) || expectedBytes || 1097788
+    if (!resp.body) {
+      const buf = await resp.arrayBuffer()
+      bar.style.transform = 'scaleX(1)'
+      return buf
     }
+    const reader = resp.body.getReader()
+    const chunks = []
+    let received = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value)
+      received += value.byteLength
+      if (!IS_STILL) {
+        const ratio = Math.min(0.95, Math.max(0.08, received / total))
+        bar.style.transform = `scaleX(${ratio.toFixed(3)})`
+      }
+    }
+    const out = new Uint8Array(received)
+    let offset = 0
+    for (const c of chunks) {
+      out.set(c, offset)
+      offset += c.byteLength
+    }
+    if (!IS_STILL) bar.style.transform = 'scaleX(1)'
+    return out.buffer
+  } finally {
+    clearTimeout(timer)
   }
-  const out = new Uint8Array(received)
-  let offset = 0
-  for (const c of chunks) {
-    out.set(c, offset)
-    offset += c.byteLength
-  }
-  if (!IS_STILL) bar.style.transform = 'scaleX(1)'
-  return out.buffer
 }
 
 function attachVitruvianMorphTargets(gltfScene, morphBuf) {
@@ -2995,14 +3491,22 @@ function auditCardVisibility() {
 }
 
 async function boot() {
+  const runId = ++bootRunId
   const bootT0 = performance.now()
   const wantDark = document.documentElement.classList.contains('theme-dark') || params.get('theme') === 'dark'
   setTheme(wantDark ? 'dark' : 'light', true, false)
 
-  pack = await fetch('./data/pack.json').then((r) => {
-    if (!r.ok) throw new Error(`pack.json ${r.status}`)
-    return r.json()
-  })
+  if (!pack) {
+    try {
+      pack = await fetchJsonWithTimeout('./data/pack.json', REQ_TIMEOUT_PACK_MS)
+    } catch (err) {
+      if (runId !== bootRunId) return
+      console.error('索引数据 pack.json 加载失败', err)
+      enterDataErrorMode(err)
+      return
+    }
+  }
+  if (runId !== bootRunId) return
 
   muscleMap = Object.fromEntries(pack.muscles.map((m) => [m.id, m]))
   problemMap = Object.fromEntries(pack.problems.map((p) => [p.id, p]))
@@ -3016,9 +3520,25 @@ async function boot() {
   bindUI()
   renderHotAndAllChips()
 
-  const initProb = params.get('p') || params.get('problem')
-  if (initProb && problemMap[initProb]) {
-    selectProblem(initProb, true)
+  if (!initialQueryApplied) {
+    initialQueryApplied = true
+    if (INITIAL_QUERY.layer && ['superficial', 'deep', 'bone'].includes(INITIAL_QUERY.layer)) {
+      setLayer(INITIAL_QUERY.layer, true, false)
+    }
+    const validInitProb = INITIAL_QUERY.prob && problemMap[INITIAL_QUERY.prob] ? INITIAL_QUERY.prob : null
+    const validInitCard = INITIAL_QUERY.card && muscleMap[INITIAL_QUERY.card] ? INITIAL_QUERY.card : null
+    if (validInitProb) {
+      selectProblem(validInitProb, true)
+    }
+    if (validInitCard) {
+      if (activeProblemId && !problemMap[activeProblemId].muscles.includes(validInitCard)) {
+        activeProblemId = null
+        litCardsInProblem = new Set()
+      }
+      selectSingleMuscle(validInitCard, true)
+    }
+    urlStateReady = true
+    syncStageChromeAndUrl()
   }
 
   try {
@@ -3036,23 +3556,31 @@ async function boot() {
   let morphBuf = null
   let downloadMs = 0
   let decodeMs = 0
+  let attachedMorphCount = 0
   try {
     const dlT0 = performance.now()
     const morphPromise = pack.vitruvianMorph
-      ? fetch(`./${pack.vitruvianMorph}`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)
+      ? fetchBufferWithTimeout(`./${pack.vitruvianMorph}`, REQ_TIMEOUT_MORPH_MS).catch((err) => {
+          morphLoadError = String(err?.message || err || 'morph_load_failed')
+          return null
+        })
       : Promise.resolve(null)
     const [arrayBuf, mBuf] = await Promise.all([
-      fetchModelBufferWithProgress(`./${pack.model}`, pack.modelRawBytes),
+      fetchModelBufferWithProgress(`./${pack.model}`, pack.modelRawBytes, REQ_TIMEOUT_GLB_MS),
       morphPromise,
     ])
+    if (runId !== bootRunId || isFallbackMode) return
     morphBuf = mBuf
     downloadMs = Math.round(performance.now() - dlT0)
 
     const decT0 = performance.now()
     gltf = await gltfLoader.parseAsync(arrayBuf, './model/')
-    if (morphBuf) attachVitruvianMorphTargets(gltf.scene, morphBuf)
+    if (runId !== bootRunId || isFallbackMode) return
+    if (morphBuf) attachedMorphCount = attachVitruvianMorphTargets(gltf.scene, morphBuf)
+    hasVitruvianMorph = attachedMorphCount > 0
     decodeMs = Math.round(performance.now() - decT0)
   } catch (err) {
+    if (runId !== bootRunId || isFallbackMode) return
     console.warn('模型加载或解码失败，退回静态降级态', err)
     enterFallbackMode()
     return
@@ -3060,6 +3588,12 @@ async function boot() {
     $('load-track').dataset.active = 'false'
     $('load-hint').dataset.show = 'false'
   }
+
+  bucketEntries.length = 0
+  bucketByMesh.clear()
+  morphBuckets.length = 0
+  loadedRegions.clear()
+  loadingRegions.clear()
 
   gltf.scene.traverse((o) => {
     if (!o.isMesh) return
@@ -3074,9 +3608,9 @@ async function boot() {
     const hasMorph = Boolean(o.geometry.morphAttributes?.position?.length)
     const { matOpaque, matTrans, uniforms } = createBucketMaterials(kind, layer, hasMorph)
     o.material = matOpaque
-    const initCol = kind === 'bone'
+    const initCol = (kind === 'bone' || kind === 'occiput_bone')
       ? pal().boneDefault
-      : (kind === 'statue_face' ? pal().statueFace : (layer === 'deep' ? pal().muscleDeep : pal().muscleSup))
+      : ((kind === 'statue_face' || kind === 'statue_nape') ? pal().statueFace : (layer === 'deep' ? pal().muscleDeep : pal().muscleSup))
 
     const posAttr = o.geometry.attributes.position
     const restBox = new THREE.Box3().setFromBufferAttribute(posAttr)
@@ -3156,28 +3690,38 @@ async function boot() {
 
   scene.add(gltf.scene)
   modelReady = true
+  syncStageChromeAndUrl({ replaceUrl: false })
 
-  const initLayer = params.get('layer')
-  if (initLayer) setLayer(initLayer, true)
-
-  const initCard = params.get('m') || params.get('card')
-
-  if (activeProblemId) {
+  // 模型就绪后严格按当前最新 UI 选择（pickedCardId -> activeProblemId -> activeRegionFocusId -> 默认全身）取景，绝不用旧 initCard 覆盖加载期间的新选择
+  if (pickedCardId && muscleMap[pickedCardId]) {
     applyPoseMorph(0.0)
+    if (activeProblemId && problemMap[activeProblemId]) {
+      clearStaggerTimers()
+      litCardsInProblem = new Set(problemMap[activeProblemId].muscles)
+      for (const b of $('ap-muscles').querySelectorAll('button')) b.dataset.lit = 'true'
+    }
+    focusPickedCardCamera(pickedCardId, true)
+    updateBucketTargets(true)
+    if (INITIAL_QUERY.waitHi) {
+      await streamRegionDetail(muscleMap[pickedCardId].region)
+      if (runId !== bootRunId || isFallbackMode) return
+    } else {
+      scheduleIdleRegionCheck(muscleMap[pickedCardId].region)
+    }
+  } else if (activeProblemId && problemMap[activeProblemId]) {
+    applyPoseMorph(0.0)
+    clearStaggerTimers()
     litCardsInProblem = new Set(problemMap[activeProblemId].muscles)
+    for (const b of $('ap-muscles').querySelectorAll('button')) b.dataset.lit = 'true'
     focusProblemCamera(problemMap[activeProblemId], true)
     updateBucketTargets(true)
+  } else if (activeRegionFocusId !== null && regionMap[activeRegionFocusId]) {
+    applyPoseMorph(0.0)
+    flyToRegion(activeRegionFocusId, true)
   } else {
-    applyPoseMorph(initCard ? 0.0 : 1.0)
+    applyPoseMorph(hasVitruvianMorph ? 1.0 : 0.0)
     updateBucketTargets(true)
     frameVitruvianDefault(true)
-  }
-
-  if (initCard && muscleMap[initCard]) {
-    selectSingleMuscle(initCard, true)
-    if (params.get('waitHi') === '1') {
-      await streamRegionDetail(muscleMap[initCard].region)
-    }
   }
 
   const tFirstDraw0 = performance.now()
@@ -3188,18 +3732,23 @@ async function boot() {
     renderer.setPixelRatio(0.75)
   }
   renderVitruvianDiagram()
-  updateVitruvianVisibility()
+  syncStageChromeAndUrl({ replaceUrl: false })
 
   const firstRenderTotalMs = Math.round(performance.now() - bootT0)
   const drawCalls = renderer.info.render.calls
   const triangles = renderer.info.render.triangles
+
+  if (runId !== bootRunId || isFallbackMode) return
 
   $('gl-canvas').classList.add('is-ready')
   if (IS_STILL || reducedMotion) {
     $('poster-img').classList.add('is-hidden')
     $('poster-img').style.display = 'none'
   } else {
-    setTimeout(() => {
+    if (posterHideTimer) clearTimeout(posterHideTimer)
+    posterHideTimer = setTimeout(() => {
+      posterHideTimer = null
+      if (isFallbackMode || isDataErrorMode || !modelReady) return
       $('poster-img').classList.add('is-hidden')
       $('poster-img').style.display = 'none'
     }, 380)
@@ -3376,15 +3925,19 @@ async function boot() {
     }
   }
 
+  document.body.dataset.mode = '3d'
   window.__bodyMap = {
     ready: true,
+    mode: '3d',
     isSoftwareGl,
     isPrewarmed: () => prewarmDone,
     isDataSaver: () => isDataSaverEnabled(),
+    validateEntryHref: (href, kind) => resolveSafeInSiteEntryHref(href, kind),
     measureFraming,
     auditCardVisibility,
     getState: () => ({
       mode: document.body.dataset.mode,
+      ready: true,
       stageStyle,
       reducedMotion,
       poseT: +curPoseT.toFixed(3),
@@ -3397,6 +3950,9 @@ async function boot() {
       drawerOpen,
       litCount: litCardsInProblem.size,
       loadedRegions: [...loadedRegions],
+      loadingRegions: [...loadingRegions.keys()],
+      regionLoadErrors: { ...regionLoadErrors },
+      morphLoadError,
       vitruvianVisible: $('vitruvian-layer').dataset.show === 'true',
       calloutVisible: $('callout-layer').dataset.show === 'true',
       calloutText: $('callout-name').textContent,
@@ -3422,6 +3978,7 @@ async function boot() {
     setTheme: (m) => setTheme(m, false, true),
     streamRegionDetail: (id) => streamRegionDetail(id),
     rotateAzimuthBy: (rad) => {
+      if (!renderer || !scene || !camera) return
       rotateAzimuthBy(rad)
       renderer.render(scene, camera)
       updateCalloutOverlay()
@@ -3436,16 +3993,16 @@ async function boot() {
     },
     stepClock: (dtMs) => stepSimulation(dtMs / 1000),
     getRenderInfo: () => ({
-      calls: renderer.info.render.calls,
-      triangles: renderer.info.render.triangles,
+      calls: renderer ? renderer.info.render.calls : 0,
+      triangles: renderer ? renderer.info.render.triangles : 0,
     }),
     captureCanvasWebp: (q = 0.80) => $('gl-canvas').toDataURL('image/webp', q),
   }
-  document.body.dataset.mode = '3d'
   document.body.dataset.ready = '1'
 }
 
 boot().catch((err) => {
   console.error(err)
-  enterFallbackMode()
+  if (!pack) enterDataErrorMode(err)
+  else enterFallbackMode()
 })

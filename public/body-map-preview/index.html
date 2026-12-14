@@ -25,6 +25,7 @@
     })();
   </script>
   <link rel="stylesheet" href="./style.css" />
+  <link rel="preload" href="./data/pack.json" as="fetch" crossorigin />
   <script type="importmap">
   {
     "imports": {
@@ -137,8 +138,8 @@
 
             <div class="ap-head">
               <div class="ap-title-wrap">
-                <span class="ap-kicker" id="ap-kicker">体态问题 · 证据等级 A</span>
-                <h2 class="ap-title" id="ap-title">骨盆前倾、塌腰</h2>
+                <span class="ap-kicker" id="ap-kicker"></span>
+                <h2 class="ap-title" id="ap-title"></h2>
               </div>
               <div class="ap-head-btns">
                 <button class="btn-ghost-sm ap-switch-btn" id="ap-switch" type="button" aria-controls="drawer-shell" aria-expanded="false">换一个</button>
@@ -146,7 +147,7 @@
               </div>
             </div>
 
-            <p class="ap-caption" id="ap-caption">这 5 处和它有关，点一处单独看：</p>
+            <p class="ap-caption" id="ap-caption"></p>
             <ul class="ap-muscles" id="ap-muscles" aria-label="关联肌群列表"></ul>
 
             <!-- 选中单块肌群后在原面板内合并展开详情 -->
@@ -154,8 +155,8 @@
               <div class="picked-detail-inner">
                 <div class="pd-head">
                   <div>
-                    <span class="pd-kicker" id="pd-kicker">髋和臀 · 肌群卡 5-1</span>
-                    <h3 class="pd-name" id="pd-name">大腿根前面深处 · 髂腰肌</h3>
+                    <span class="pd-kicker" id="pd-kicker"></span>
+                    <h3 class="pd-name" id="pd-name"></h3>
                   </div>
                   <button class="pd-close" id="pd-close" type="button" aria-label="收起单块肌群详情">收起单看</button>
                 </div>
@@ -176,14 +177,14 @@
       </div>
 
       <!-- 底部三档层切换：仅在未选困扰的全身自由看时出现 -->
-      <div class="hud-bottom" id="hud-bottom" data-hidden="false">
+      <div class="hud-bottom" id="hud-bottom" data-hidden="true" inert>
         <div class="layer-seg" id="layer-seg" role="group" aria-label="解剖深度层次">
           <span class="seg-thumb" id="seg-thumb" aria-hidden="true"></span>
           <button type="button" data-layer="superficial" data-idx="0" aria-pressed="true">浅层肌</button>
           <button type="button" data-layer="deep" data-idx="1" aria-pressed="false">深层肌</button>
           <button type="button" data-layer="bone" data-idx="2" aria-pressed="false">骨骼</button>
         </div>
-        <button class="reset-view-pill" id="reset-view-btn" type="button" data-show="false">回到正面全身</button>
+        <button class="reset-view-pill" id="reset-view-btn" type="button" data-show="false" tabindex="-1" inert>回到正面全身</button>
       </div>
 
       <div class="load-hint" id="load-hint" data-show="false" role="status"></div>
@@ -195,10 +196,15 @@
         发布（与条目文字的 CC BY-NC-SA 4.0 分开）
       </p>
 
-      <!-- 无 WebGL / 内存回收时的完整静态降级层（含 7 个可点身体分区快捷入口，左侧 46 问题与 34 肌群卡完整不断） -->
+      <!-- 无 WebGL / 内存回收时的完整静态降级层，或数据加载失败时的重试提示 -->
       <div class="fallback-box" id="fallback-box" hidden>
-        <p class="fb-note">当前环境已切换为静态人体视图，可直接在左侧选常见困扰，或按下面 7 个身体分区查 34 张肌群卡：</p>
+        <p class="fb-note" id="fb-note">当前环境已切换为静态人体视图，可直接在左侧选常见困扰，或按下面 7 个身体分区查 34 张肌群卡：</p>
         <div class="fb-regions" id="fb-regions" role="group" aria-label="静态视图身体分区入口"></div>
+        <div class="fb-error-actions" id="fb-error-actions" hidden>
+          <button class="btn-ghost-sm" id="retry-data-btn" type="button">重新加载数据</button>
+          <a class="btn-ghost-sm fb-link-btn" href="../索引_按问题.html">按问题查</a>
+          <a class="btn-ghost-sm fb-link-btn" href="../索引_按部位.html">按部位查</a>
+        </div>
       </div>
     </section>
 
