@@ -1,0 +1,21 @@
+# 手动触发的题录与数字机械核查（不绑定 push/pull_request，不阻塞网站构建与发布）
+name: 题录与数字核查（手动）
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  citation-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 在线核对 PubMed 题录并生成异常清单
+        run: |
+          python3 tools/check-citations.py --refetch --out citation-anomalies.md
+          cat citation-anomalies.md >> "$GITHUB_STEP_SUMMARY"
