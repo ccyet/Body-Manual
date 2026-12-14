@@ -119,7 +119,9 @@ const SYNONYMS: Record<string, SynonymEntry> = JSON.parse(
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-const muscleText = (m: Entry) => (m.formal && m.formal !== m.title ? `${m.formal} · ${m.title}` : m.title)
+// 肌群名称全站只用一种写法：「通俗说法 · 学名」。括号里的细分肌束只留在卡片正文，不带进侧栏和标签
+const formalCore = (f: string) => f.replace(/（[^）]*）/g, '').trim()
+const muscleText = (m: Entry) => (m.formal && m.formal !== m.title ? `${m.title} · ${formalCore(m.formal)}` : m.title)
 
 // 搜索结果展示标题：用中点连接通俗标题与中文规范名，去掉括号里的纯英文注记和重复前缀，避免双层括号
 function formatSearchTitle(title: string, formal: string): string {
@@ -149,11 +151,24 @@ const sidebar = [
     collapsed: true,
     items: muscles.filter((m) => m.id.startsWith(`${i + 1}-`)).map((m) => ({ text: esc(muscleText(m)), link: m.link })),
   })),
-  { text: '延伸阅读', collapsed: true, items: books.map((b) => ({ text: esc(b.title), link: b.link })) },
+  // 只有一篇时不套折叠，少点一次
+  books.length === 1
+    ? { text: '延伸阅读', items: [{ text: esc(books[0].title), link: books[0].link }] }
+    : { text: '延伸阅读', collapsed: true, items: books.map((b) => ({ text: esc(b.title), link: b.link })) },
 ]
 
-const idmap: Record<string, { title: string; formal: string; link: string }> = {}
-for (const e of all) idmap[e.id] = { title: e.title, formal: e.formal, link: e.link }
+// 上一篇 / 下一篇只在同一组里走，不从问题串到肌群，也不从阅读说明串到条目
+const neighbors = new Map<string, { prev: any; next: any }>()
+for (const g of sidebar.slice(1)) {
+  const items = (g as any).items as { text: string; link: string }[]
+  items.forEach((it, i) => {
+    const mk = (x?: { text: string; link: string }) => (x ? { text: x.text.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"'), link: x.link } : false)
+    neighbors.set(it.link, { prev: mk(items[i - 1]), next: mk(items[i + 1]) })
+  })
+}
+
+const idmap: Record<string, { title: string; formal: string; link: string; label: string }> = {}
+for (const e of all) idmap[e.id] = { title: e.title, formal: e.formal, link: e.link, label: /^\d+-\d+$/.test(e.id) ? muscleText(e) : e.title }
 
 const entryByAbsFile = new Map<string, Entry>()
 const corpusTermDf = new Map<string, number>()
@@ -435,6 +450,36 @@ export default defineConfig({
         state.tokens.splice(i + 1, 0, tok)
       })
 
+      // 阅读说明来自仓库 README：网站上标题叫「阅读说明」，并去掉「建议打开网站版」那一段（读者已经在网站上了）
+      md.core.ruler.push('readme_web', (state) => {
+        if (!/(^|\/)(README|阅读说明)\.md$/.test(String(state.env?.relativePath ?? state.env?.path ?? ''))) return
+        const T = state.tokens
+        for (let i = 0; i < T.length; i++) {
+          if (T[i].type === 'heading_open' && T[i].tag === 'h1') {
+            const inl = T[i + 1]
+            const txt = inl.children?.find((c: any) => c.type === 'text')
+            if (txt) txt.content = '阅读说明'
+            inl.content = '阅读说明'
+          }
+          if (T[i].type === 'paragraph_open' && (T[i + 1]?.content ?? '').includes('建议打开网站版')) { T.splice(i, 3); i-- }
+        }
+      })
+      // 按问题索引：有没有视频动作做上标记，手机上只提示有动作的那些
+      md.core.ruler.push('idx_video', (state) => {
+        if (!String(state.env?.relativePath ?? '').endsWith('索引_按问题.md')) return
+        const T = state.tokens
+        let col = 0
+        for (let i = 0; i < T.length; i++) {
+          if (T[i].type === 'tr_open') col = 0
+          if (T[i].type !== 'td_open') continue
+          col++
+          if (col !== 4) continue
+          const v = (T[i + 1]?.content ?? '').trim()
+          if (v === '有') T[i].attrJoin('class', 'has-video')
+          else if (v === '暂无') T[i].attrJoin('class', 'no-video')
+        }
+      })
+
       // ② 栏目分区：先说结论加底框，该去医院的信号加强调，出处默认折叠
       md.core.ruler.push('sections', (state) => {
         const T = state.tokens
@@ -454,11 +499,23 @@ export default defineConfig({
           const { i, end, name } = sec
           if (name === '出处') {
             const n = T.slice(i, end).filter((t) => t.type === 'list_item_open' && t.level === 1).length
+            // 每条出处按开头的编号挂锚点，正文里的引用编号点一下就能跳到这一条
+            const refIds: Set<string> = (state.env.refIds ??= new Set<string>())
+            for (let k = i; k < end; k++) {
+              if (T[k].type !== 'list_item_open' || T[k].level !== 1) continue
+              const num = (T[k + 2]?.content ?? '').match(/^\[(\d+)\]/)?.[1]
+              if (num && !refIds.has(num)) { T[k].attrSet('id', `ref-${num}`); refIds.add(num) }
+            }
             T.splice(end, 0, html('</div></details><!--refs-end-->'))
-            // 沿用锚点插件给这个标题分配的唯一 id，避免和别处的同名标题撞车
-            const hid = T[i].attrGet('id')
-            const idAttr = hid ? ` id="${hid}"` : ''
-            T.splice(i, 3, html(`<details class="refs"${idAttr}><summary>出处（${n} 条）<span class="refs-hint">点开查看</span></summary><div class="refs-body">`))
+            // 标题本身留在 summary 里（本页目录靠它找到「出处」），只把文字补上条数
+            const txt = T[i + 1].children?.find((c: any) => c.type === 'text')
+            if (txt) txt.content = `出处（${n} 条）`
+            T[i + 1].content = `出处（${n} 条）`
+            T.splice(i + 3, 0, html('<span class="refs-hint"></span></summary><div class="refs-body">'))
+            T.splice(i, 0, html('<details class="refs"><summary><span class="refs-caret" aria-hidden="true"></span>'))
+          } else if (name === '对应视频' && T.slice(i + 3, end).filter((t) => t.type === 'inline').map((t) => t.content.trim()).join('') === '暂无') {
+            // 没有视频的条目不留一个只写「暂无」的空栏目
+            T.splice(i, end - i)
           } else if (name === '先说结论' || name === '该去医院的信号') {
             const cls = name === '先说结论' ? 'sec-summary' : 'sec-alert'
             T.splice(end, 0, html('</section>'))
@@ -467,29 +524,59 @@ export default defineConfig({
         }
       })
 
-      // ③ 正文里的引用编号 [1, 2] / [3–5] 套上弱化样式；链接文字里的不动
+      // ③ 正文里的引用编号 [1, 2] / [3–5] 套上弱化样式，编号点一下跳到下面对应的出处；链接文字里的不动。
+      //    出处栏里的 PMID 和 DOI 直接做成链接，读者不用自己复制去查。
       const CITE = /\[(\d+(?:\s*[,，、\-–—]\s*\d+)*)\]/g
       const HAS_CITE = new RegExp(CITE.source)
+      const SRC = /(PMID[:：]\s*)(\d{5,9})|(doi[:：]\s*)(10\.\d{4,9}\/[^\s，。；;、）]+)/gi
+      const HAS_SRC = new RegExp(SRC.source, 'i')
       md.core.ruler.push('cite_span', (state) => {
+        const refIds: Set<string> = state.env.refIds ?? new Set<string>()
+        const mk = (type: string, content: string) => { const x = new state.Token(type, '', 0); x.content = content; return x }
+        let inRefs = false
         for (const blk of state.tokens) {
+          if (blk.type === 'html_block') {
+            if (blk.content.startsWith('<details class="refs"')) inRefs = true
+            else if (blk.content.includes('<!--refs-end-->')) inRefs = false
+          }
           if (blk.type !== 'inline' || !blk.children) continue
           const out: any[] = []
           let inLink = 0
           for (const t of blk.children) {
             if (t.type === 'link_open') inLink++
             if (t.type === 'link_close') inLink--
-            if (t.type !== 'text' || inLink || !HAS_CITE.test(t.content)) { out.push(t); continue }
+            if (t.type !== 'text' || inLink) { out.push(t); continue }
+            if (inRefs) {
+              if (!HAS_SRC.test(t.content)) { out.push(t); continue }
+              let last = 0
+              for (const m of t.content.matchAll(SRC)) {
+                const label = m[1] ?? m[3]
+                let val = m[2] ?? m[4]
+                let tail = ''
+                // DOI 里面可以有成对的括号（如 S0140-6736(24)00755-4）；只剥掉末尾的标点和落单的右括号
+                const unbalanced = (v: string) => (v.match(/\)/g)?.length ?? 0) > (v.match(/\(/g)?.length ?? 0)
+                while (/[.,]$/.test(val) || (val.endsWith(')') && unbalanced(val))) { tail = val.slice(-1) + tail; val = val.slice(0, -1) }
+                const url = m[2] ? `https://pubmed.ncbi.nlm.nih.gov/${val}/` : `https://doi.org/${encodeURI(val)}`
+                out.push(mk('text', t.content.slice(last, m.index) + label))
+                out.push(mk('html_inline', `<a class="src-link" href="${esc(url)}" target="_blank" rel="noopener">${esc(val)}</a>`))
+                if (tail) out.push(mk('text', tail))
+                last = m.index! + m[0].length
+              }
+              const rest = t.content.slice(last)
+              if (rest) out.push(mk('text', rest))
+              continue
+            }
+            if (!HAS_CITE.test(t.content)) { out.push(t); continue }
             let last = 0
             for (const m of t.content.matchAll(CITE)) {
               const before = t.content.slice(last, m.index)
-              if (before) { const x = new state.Token('text', '', 0); x.content = before; out.push(x) }
-              const h = new state.Token('html_inline', '', 0)
-              h.content = `<span class="cite">${m[0]}</span>`
-              out.push(h)
+              if (before) out.push(mk('text', before))
+              const inner = m[0].replace(/\d+/g, (n) => (refIds.has(n) ? `<a href="#ref-${n}" target="_self" data-ref="${n}">${n}</a>` : n))
+              out.push(mk('html_inline', `<span class="cite">${inner}</span>`))
               last = m.index! + m[0].length
             }
             const rest = t.content.slice(last)
-            if (rest) { const x = new state.Token('text', '', 0); x.content = rest; out.push(x) }
+            if (rest) out.push(mk('text', rest))
           }
           blk.children = out
         }
@@ -499,6 +586,10 @@ export default defineConfig({
   transformPageData(pageData) {
     const cls = { '索引_按问题.md': 'idx-page idx-problems', '索引_按部位.md': 'idx-page idx-muscles' }[pageData.relativePath]
     if (cls) pageData.frontmatter.pageClass = cls
+    if (pageData.relativePath === '阅读说明.md') pageData.title = '阅读说明'
+    const nb = neighbors.get('/' + pageData.relativePath.replace(/\.md$/, ''))
+    pageData.frontmatter.prev = nb ? nb.prev : false
+    pageData.frontmatter.next = nb ? nb.next : false
   },
   buildEnd(site) {
     // 标题字体霞鹜文楷按 SIL OFL 1.1 分发，许可文本随网站一起发布
@@ -509,7 +600,9 @@ export default defineConfig({
       const dir = path.join(site.outDir, shortPrefix(e))
       fs.mkdirSync(dir, { recursive: true })
       fs.writeFileSync(path.join(dir, `${e.id}.html`),
-        `<!doctype html><meta charset="utf-8"><title>${title}</title>` +
+        `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>` +
+        `<meta name="color-scheme" content="light dark"><style>body{background:#f7f5f0;color:#141414;font:16px system-ui;padding:24px}a{color:inherit}@media(prefers-color-scheme:dark){body{background:#121418;color:#e2e1dc}}</style>` +
+        `<script>location.replace(${JSON.stringify(target)})</script>` +
         `<meta http-equiv="refresh" content="0; url=${target}"><link rel="canonical" href="${target}">` +
         `<p>正在打开：<a href="${target}">${title}</a></p>`)
     }
@@ -534,8 +627,10 @@ export default defineConfig({
     darkModeSwitchLabel: '深色模式',
     lightModeSwitchTitle: '切换到浅色',
     darkModeSwitchTitle: '切换到深色',
-    sidebarMenuLabel: '目录',
+    sidebarMenuLabel: '全部条目',
     returnToTopLabel: '回到顶部',
+    skipToContentLabel: '跳到正文',
+    langMenuLabel: '切换语言',
     externalLinkIcon: false,
     notFound: { title: '没有这一页', quote: '链接可能改过名字，可以从目录或搜索里找。', linkText: '回首页' },
     search: {
