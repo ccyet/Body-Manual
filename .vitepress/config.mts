@@ -43,6 +43,11 @@ const all = [...problems, ...muscles, ...books]
 const PROBLEM_GROUPS = ['体态', '功能', '康复']
 const REGIONS = ['头颈', '肩和肩胛骨', '手臂', '躯干', '髋和臀', '大腿', '小腿和脚']
 
+type SynonymEntry = { zh: string[]; en: string[]; ja: string[] }
+const SYNONYMS: Record<string, SynonymEntry> = JSON.parse(
+  fs.readFileSync(path.join(__dirname, 'search-synonyms.json'), 'utf-8'),
+)
+
 // 构建期校验：编号重复、未知分组、悬空关联、索引页漏收，都直接报出文件名
 {
   const errs: string[] = []
@@ -67,12 +72,25 @@ const REGIONS = ['头颈', '肩和肩胛骨', '手臂', '躯干', '髋和臀', '
   const idxM = fs.readFileSync(path.join(ROOT, '索引_按部位.md'), 'utf-8')
   for (const p of problems) if (!idxP.includes(`](${p.file})`)) errs.push(`按问题索引漏收：${p.file}`)
   for (const m of muscles) if (!idxM.includes(`](${m.file})`)) errs.push(`按部位索引漏收：${m.file}`)
+  for (const e of all) if (!SYNONYMS[e.id]) errs.push(`search-synonyms.json 漏收：${e.id}（${e.file}）`)
+  for (const k of Object.keys(SYNONYMS)) if (!seen.has(k)) errs.push(`search-synonyms.json 存在未知编号：${k}`)
   if (errs.length) throw new Error('条目校验没通过：\n' + errs.join('\n'))
 }
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 const muscleText = (m: Entry) => (m.formal && m.formal !== m.title ? `${m.formal} · ${m.title}` : m.title)
+
+// 搜索结果展示标题：用中点连接通俗标题与中文规范名，去掉括号里的纯英文注记和重复前缀，避免双层括号
+function formatSearchTitle(title: string, formal: string): string {
+  if (!formal || !title || formal === title) return title
+  let cf = formal.replace(/（[A-Za-z0-9\s,\-/']+）/g, '').trim()
+  const lead = title.split('、')[0]
+  if (cf.startsWith(lead + ' / ')) cf = cf.slice(lead.length + 3).trim()
+  else if (cf.startsWith(lead + '、')) cf = cf.slice(lead.length + 1).trim()
+  if (!cf || cf === title || title.startsWith(cf + '、')) return title
+  return `${title} · ${cf}`
+}
 
 const sidebar = [
   { text: '从这里开始', items: [
@@ -114,6 +132,10 @@ export default defineConfig({
   rewrites: { 'README.md': '阅读说明.md' },
   srcExclude: ['**/node_modules/**', 'LICENSE'],
   lastUpdated: false,
+  sitemap: {
+    hostname: 'https://ccyet.github.io/body-asymmetry-guide/',
+    transformItems: (items) => items.filter((item) => !item.url.startsWith('viewer-sample/')),
+  },
   head: [
     ['meta', { name: 'theme-color', content: '#121418', media: '(prefers-color-scheme: dark)' }],
     ['meta', { name: 'theme-color', content: '#f7f5f0', media: '(prefers-color-scheme: light)' }],
@@ -165,7 +187,7 @@ export default defineConfig({
         }
       })
 
-      // ③ 正文里的引用编号 [1, 2] / [3–5] 包一层，样式上弱化；链接文字里的不动
+      // ③ 正文里的引用编号 [1, 2] / [3–5] 套上弱化样式；链接文字里的不动
       const CITE = /\[(\d+(?:\s*[,，、\-–—]\s*\d+)*)\]/g
       const HAS_CITE = new RegExp(CITE.source)
       md.core.ruler.push('cite_span', (state) => {
@@ -254,30 +276,114 @@ export default defineConfig({
           if (/^(索引_|index\.md|README\.md|阅读说明\.md)/.test(env.relativePath ?? '')) return ''
           // 建索引时 env.frontmatter 还没解析，自己读 YAML
           const fm = matter(src).data
+          const id = String(fm.id ?? '')
+          const title = String(fm.title ?? '')
+          const formal = String(fm.formal_name ?? '')
           let html = md.render(src, env)
           // 「出处」栏多是英文文献题目，不进索引；和页面上的折叠块是同一个结构，边界一致
           html = html.replace(/<details class="refs"[\s\S]*?<\/details><!--refs-end-->/g, '')
-          // 学名 / 规范说法补进一级标题的文字里（锚点链接不动），搜学名能排到条目本身
-          if (fm.formal_name && fm.title && fm.formal_name !== fm.title) {
-            html = html.replace(/(<h1[^>]*>)([\s\S]*?)(<a [^>]*class="header-anchor")/, (_m, open, text, a) =>
-              `${open}${text.trimEnd()}（${md.utils.escapeHtml(String(fm.formal_name))}） ${a}`)
-          }
-          return html
+          const syn = SYNONYMS[id]
+          const aliasText = [formal, ...(syn?.zh ?? []), ...(syn?.en ?? []), ...(syn?.ja ?? [])]
+            .filter(Boolean)
+            .join(' ')
+          const meta = JSON.stringify({
+            id,
+            isMuscle: /^\d+-\d+$/.test(id),
+            displayTitle: esc(formatSearchTitle(title, formal)),
+            aliasText,
+          })
+          return `<!--vp-search-meta:${meta}-->\n${html}`
         },
         miniSearch: {
+          async _splitIntoSections(_file, html) {
+            if (!html) return []
+            const m = html.match(/^<!--vp-search-meta:(.*?)-->\n/)
+            if (!m) return []
+            const meta = JSON.parse(m[1]) as {
+              id: string; isMuscle: boolean; displayTitle: string; aliasText: string
+            }
+            const bodyHtml = html.slice(m[0].length)
+            // 问题条目与延伸阅读紧跟一级标题的是「先说结论」区块；肌群卡片一级标题下紧跟「在哪里」，锚点对齐首段正文以便「显示详情」展示摘要
+            const h1Anchor = bodyHtml.match(/<h1[^>]*\sid="([^"]+)"/i)?.[1] ?? ''
+            const whereAnchor = meta.isMuscle
+              ? bodyHtml.match(/<h2[^>]*\sid="(在哪里)"/i)?.[1]
+              : undefined
+            const anchor = whereAnchor ?? h1Anchor
+            const cleanBody = bodyHtml
+              .replace(/<a [^>]*class="header-anchor"[^>]*>[\s\S]*?<\/a>/gi, ' ')
+              .replace(/<[^>]+>/g, ' ')
+              .replace(/&quot;/g, '"')
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/&amp;/g, '&')
+              .replace(/\s+/g, ' ')
+              .trim()
+            return [
+              {
+                anchor,
+                titles: [meta.displayTitle],
+                text: `${meta.aliasText}\n\u0000\n${cleanBody}`,
+              },
+            ]
+          },
           options: {
-            // 中文没有空格：连续汉字切成两字一组（髂腰肌 → 髂腰、腰肌），单个汉字保留；其余按空格和标点切。
-            // 「疼」「痛」视为同一个字，搜腰疼也能找到腰痛。索引和查询共用这一个函数，不依赖 Intl.Segmenter
+            fields: ['title', 'titles', 'alias', 'text'],
+            storeFields: ['title', 'titles'],
+            // 以下 extractField 与 tokenize 会被 VitePress 序列化到前端，内部不引用外部闭包变量
+            extractField: (doc: Record<string, any>, fieldName: string) => {
+              if (fieldName === 'alias') {
+                const raw = String(doc.text ?? '')
+                const sep = raw.indexOf('\n\u0000\n')
+                return sep >= 0 ? raw.slice(0, sep) : ''
+              }
+              if (fieldName === 'text') {
+                const raw = String(doc.text ?? '')
+                const sep = raw.indexOf('\n\u0000\n')
+                return sep >= 0 ? raw.slice(sep + 3) : raw
+              }
+              const val = doc[fieldName]
+              return Array.isArray(val) ? val.join(' ') : String(val ?? '')
+            },
+            // 中文与日文假名连续串切成两字一组，过滤口语高频疑问词与泛指量词；统一疼/痛、靱/靭、頸/頚、踇/拇异体字
             tokenize: (text: string) => {
+              const stopZh = new Set([
+                '怎么', '么办', '么练', '需要', '是不', '不是', '之后', '总是', '为什', '什么',
+                '起来', '可以', '算不', '不算', '特别', '明明', '非得', '正常', '常吗', '咋办',
+                '时候', '一下', '总得', '反倒', '几个', '还是', '有点', '老是', '觉得', '感觉',
+                '两块', '一边', '这一', '那根', '那块', '那层',
+              ])
+              const stopEn = new Set([
+                'the', 'of', 'in', 'and', 'to', 'for', 'with', 'on', 'at', 'by', 'from',
+                'is', 'are', 'my', 'how', 'why', 'what', 'when', 'do', 'does', 'can',
+              ])
+              const norm = text
+                .toLowerCase()
+                .replace(/疼/g, '痛')
+                .replace(/靱/g, '靭')
+                .replace(/頸/g, '頚')
+                .replace(/踇/g, '拇')
+                .replace(/𧿹/gu, '拇')
+                .replace(/膕/g, '腘')
               const out: string[] = []
-              for (const run of text.replace(/疼/g, '痛').match(/[㐀-鿿]+|[A-Za-z0-9.\-]+/g) ?? []) {
-                if (!/[㐀-鿿]/.test(run) || run.length === 1) { out.push(run); continue }
-                for (let i = 0; i < run.length - 1; i++) out.push(run.slice(i, i + 2))
+              for (const run of norm.match(/[\u3400-\u9fff\u3040-\u30ff]+|[a-z0-9.\-]+/g) ?? []) {
+                if (/^[a-z0-9.\-]+$/.test(run)) {
+                  const w = run.replace(/^\.+|\.+$/g, '')
+                  if (w && !stopEn.has(w)) out.push(w)
+                  continue
+                }
+                if (run.length <= 2) {
+                  if (!stopZh.has(run)) out.push(run)
+                  continue
+                }
+                for (let i = 0; i < run.length - 1; i++) {
+                  const bg = run.slice(i, i + 2)
+                  if (!stopZh.has(bg)) out.push(bg)
+                }
               }
               return out
             },
           },
-          searchOptions: { combineWith: 'OR', fuzzy: false, prefix: true, boost: { title: 4, text: 2, titles: 1 } },
+          searchOptions: { combineWith: 'OR', fuzzy: false, prefix: true, boost: { title: 8, alias: 6, titles: 2, text: 1 } },
         },
       },
     },

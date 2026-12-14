@@ -1,0 +1,407 @@
+{
+  "P01": {
+    "zh": ["猥琐颈", "探颈", "头前探", "头前倾", "脖子前倾", "伸脖子", "颈椎变直", "颈椎生理曲度变直", "低头族"],
+    "en": ["forward head posture", "FHP", "text neck", "tech neck"],
+    "ja": ["ストレートネック", "スマホ首", "頭部前方位"]
+  },
+  "P02": {
+    "zh": ["脖子后面鼓包", "脖子根鼓包", "颈后大包", "后颈肉包", "脖子后面肉厚", "水牛背"],
+    "en": ["dowager's hump", "buffalo hump", "neck hump", "cervicothoracic fat pad"],
+    "ja": ["首の後ろのコブ", "バッファローハンプ", "野牛肩"]
+  },
+  "P03": {
+    "zh": ["含胸", "扣肩", "内扣肩", "窝胸", "肩膀内扣", "双肩内扣"],
+    "en": ["rounded shoulders", "protracted shoulders", "forward shoulders"],
+    "ja": ["巻き肩"]
+  },
+  "P04": {
+    "zh": ["弓背", "弯腰驼背", "含胸驼背", "上背拱起", "背厚", "罗锅"],
+    "en": ["thoracic kyphosis", "hyperkyphosis", "hunchback", "roundback"],
+    "ja": ["猫背", "円背", "胸椎後弯"]
+  },
+  "P05": {
+    "zh": ["肩膀一高一低", "左右肩不平", "一边肩高", "左肩高右肩低", "右肩高左肩低", "歪肩", "斜肩", "背包总是滑肩"],
+    "en": ["uneven shoulders", "asymmetrical shoulders", "shoulder height asymmetry"],
+    "ja": ["肩の高さが違う", "左右の肩の高さ"]
+  },
+  "P06": {
+    "zh": ["蝴蝶骨", "天使之翼", "肩胛外翘", "肩胛骨凸出", "肩胛骨突出来", "背上骨头翘起", "小翅膀"],
+    "en": ["winged scapula", "scapular winging"],
+    "ja": ["翼状肩甲", "天使の羽", "肩甲骨が浮く"]
+  },
+  "P07": {
+    "zh": ["肋弓外翻", "肋骨突出", "肋骨往外翘", "胸口下面两块骨头凸"],
+    "en": ["rib flare", "flared ribs"],
+    "ja": ["リブフレア", "肋骨が開く", "あばらが出る"]
+  },
+  "P08": {
+    "zh": ["翘臀假象", "假翘臀", "撅屁股", "反腰", "肚子往前挺", "下交叉综合征"],
+    "en": ["anterior pelvic tilt", "APT", "lower crossed syndrome"],
+    "ja": ["反り腰", "骨盤前傾", "ぽっこりお腹"]
+  },
+  "P09": {
+    "zh": ["塌屁股", "扁平臀", "没屁股", "平背", "懒汉站姿", "顶胯站"],
+    "en": ["posterior pelvic tilt", "PPT", "flat back posture", "sway back posture"],
+    "ja": ["骨盤後傾", "フラットバック", "スウェイバック", "垂れ尻"]
+  },
+  "P10": {
+    "zh": ["高低胯", "歪胯", "骨盆歪斜", "假性长短腿", "两条腿不一样长", "裤腿一长一短", "鞋底磨偏"],
+    "en": ["lateral pelvic tilt", "pelvic obliquity", "leg length discrepancy"],
+    "ja": ["骨盤の歪み", "骨盤側傾", "脚長差"]
+  },
+  "P11": {
+    "zh": ["脊柱侧弯", "体态侧弯", "后背一边高", "背脊歪", "脊梁骨歪"],
+    "en": ["functional scoliosis", "postural scoliosis", "spinal asymmetry"],
+    "ja": ["機能性側弯", "姿勢性側弯", "背骨の歪み"]
+  },
+  "P12": {
+    "zh": ["妈妈臀", "胯宽", "假胯", "大腿根外侧鼓包", "髋两侧凹陷"],
+    "en": ["hip dips", "violin hips", "trochanteric prominence"],
+    "ja": ["大転子の出っ張り", "ヒップディップス", "大転子が張る"]
+  },
+  "P13": {
+    "zh": ["腿超伸", "膝盖锁死", "小腿往后弯", "香蕉腿", "站着膝盖往后绷"],
+    "en": ["knee hyperextension", "genu recurvatum", "back knee"],
+    "ja": ["反張膝", "膝の過伸展"]
+  },
+  "P14": {
+    "zh": ["内扣腿", "深蹲膝盖内扣", "外翻膝", "膝盖碰一起脚分开"],
+    "en": ["knock knees", "genu valgum", "dynamic knee valgus"],
+    "ja": ["X脚", "ニーイン", "外反膝"]
+  },
+  "P15": {
+    "zh": ["罗圈腿", "弓形腿", "括弧腿", "膝盖并拢合不上", "内翻膝"],
+    "en": ["bow legs", "genu varum"],
+    "ja": ["O脚", "内反膝"]
+  },
+  "P16": {
+    "zh": ["平脚板", "平板脚", "平足", "足弓低", "没足弓", "足外翻", "脚大拇指歪", "拇指外翻", "踇外翻"],
+    "en": ["flat feet", "pes planus", "fallen arches", "hallux valgus", "bunion"],
+    "ja": ["扁平足", "偏平足", "外反母趾", "土踏まずがない"]
+  },
+  "F01": {
+    "zh": ["胸式呼吸", "气短", "喘气浅", "呼吸浅", "深呼吸胸闷耸肩", "不会腹式呼吸"],
+    "en": ["dysfunctional breathing", "apical breathing", "shallow chest breathing"],
+    "ja": ["浅い呼吸", "胸式呼吸", "呼吸が浅い", "肩で息をする"]
+  },
+  "F02": {
+    "zh": ["核心无力", "核心收不住", "肚子松", "发力憋气", "瓦氏呼吸", "腰腹使不上劲"],
+    "en": ["intra-abdominal pressure", "IAP", "core stability", "abdominal bracing"],
+    "ja": ["腹圧", "体幹が弱い", "ドローイン", "ブレーシング"]
+  },
+  "F03": {
+    "zh": ["胳膊举不直", "胳膊举不上去", "抬手顶腰", "开肩", "举手够高处顶腰", "拿高处够不着", "过顶受限"],
+    "en": ["overhead mobility limitation", "shoulder flexion restriction", "arms overhead arch back"],
+    "ja": ["バンザイできない", "腕がまっすぐ上がらない", "肩の可動域制限"]
+  },
+  "F04": {
+    "zh": ["转体受限", "上背僵硬", "倒车回头费劲", "拧不动腰背", "胸椎僵硬"],
+    "en": ["thoracic rotation restriction", "T-spine mobility", "stiff upper back"],
+    "ja": ["胸椎回旋制限", "背中が硬い", "振り向けない"]
+  },
+  "F05": {
+    "zh": ["坐久了站起来腰直不起来", "起身腰僵", "屈髋肌紧", "迈不开大步"],
+    "en": ["hip extension deficit", "tight hip flexors", "stiff standing up after sitting"],
+    "ja": ["股関節伸展制限", "座りっぱなしで立つと腰が伸びない"]
+  },
+  "F06": {
+    "zh": ["体前屈差", "体前屈不及格", "拉筋够不到地", "弯腰手够不着地", "大腿后侧筋紧", "弯腰穿袜子费劲"],
+    "en": ["toe touch", "sit and reach", "fingertip to floor", "tight hamstrings forward bend"],
+    "ja": ["前屈が硬い", "前屈で床に手がつかない", "体が硬い"]
+  },
+  "F07": {
+    "zh": ["亚洲蹲", "亚洲蹲蹲不下去", "深蹲脚后跟抬起", "蹲坑踩不实", "蹲坑往后倒", "脚踝硬", "脚腕硬", "脚脖子硬", "足背屈受限"],
+    "en": ["ankle dorsiflexion restriction", "asian squat", "heels lift during squat", "stiff ankles"],
+    "ja": ["和式トイレしゃがめない", "しゃがむとかかとが浮く", "足首が硬い", "足関節背屈制限"]
+  },
+  "F08": {
+    "zh": ["臀肌失忆", "死臀综合征", "练臀粗腿", "深蹲只酸大腿前侧", "臀桥腰酸屁股没感觉"],
+    "en": ["glute amnesia", "dead butt syndrome", "poor glute activation"],
+    "ja": ["お尻に効かない", "臀筋が使えない", "スクワットで太ももばかり効く"]
+  },
+  "F09": {
+    "zh": ["金鸡独立站不稳", "闭眼单脚站", "平衡感差", "单脚穿鞋站不稳", "下肢不稳"],
+    "en": ["single leg stance", "one-leg standing balance", "poor balance"],
+    "ja": ["片足立ちでふらつく", "バランスが悪い", "片脚立ちテスト"]
+  },
+  "F10": {
+    "zh": ["内八字", "外八字", "走路脚尖朝里", "走路脚尖朝外", "八字脚"],
+    "en": ["in-toeing", "out-toeing", "pigeon-toed", "duck-footed gait"],
+    "ja": ["内股歩き", "ガニ股歩き", "つま先の向き"]
+  },
+  "F11": {
+    "zh": ["手没劲", "手劲小", "手上没力气", "使不上劲", "抓握无力", "瓶盖拧不开", "水瓶拧不开", "拧瓶盖费劲", "开不了罐头", "握不住东西"],
+    "en": ["low grip strength", "weak handgrip", "jar opener weakness"],
+    "ja": ["握力低下", "ペットボトルの蓋が開けられない", "手に力が入らない"]
+  },
+  "F12": {
+    "zh": ["睡觉腿抽筋", "夜里小腿转筋", "小腿肚子抽筋", "半夜抽筋疼醒", "腓肠肌痉挛"],
+    "en": ["nocturnal leg cramps", "night calf cramps", "charley horse"],
+    "ja": ["こむら返り", "夜中に足がつる", "ふくらはぎがつる"]
+  },
+  "R01": {
+    "zh": ["颈椎病", "落枕", "肩颈酸痛", "脖子僵硬", "脖子酸胀", "低头久了脖子疼"],
+    "en": ["nonspecific neck pain", "cervicalgia", "stiff neck", "neck and shoulder ache"],
+    "ja": ["肩こり", "首こり", "寝違え", "非特異的頚部痛"]
+  },
+  "R02": {
+    "zh": ["后脑勺发紧头疼", "脖子扯着头疼", "枕部头痛", "太阳穴紧胀", "眼眶胀疼"],
+    "en": ["cervicogenic headache", "tension-type headache", "TTH", "neck-related headache"],
+    "ja": ["緊張型頭痛", "頚原性頭痛", "首こり頭痛", "後頭部が痛い"]
+  },
+  "R03": {
+    "zh": ["肩峰撞击", "疼痛弧", "侧抬手肩膀卡着疼", "穿外套肩膀疼", "肩袖损伤", "肩袖炎"],
+    "en": ["subacromial pain syndrome", "SAPS", "shoulder impingement", "painful arc", "rotator cuff tendinopathy"],
+    "ja": ["肩インピンジメント症候群", "腱板炎", "腕を横に上げると肩が痛い", "ペインフルアーク"]
+  },
+  "R04": {
+    "zh": ["肩周炎", "五十肩", "四十肩", "凝肩", "肩膀冻住", "晚上睡觉肩膀疼醒", "手背不到后面扣内衣"],
+    "en": ["frozen shoulder", "adhesive capsulitis"],
+    "ja": ["五十肩", "四十肩", "凍結肩", "肩関節周囲炎"]
+  },
+  "R05": {
+    "zh": ["网球肘", "高尔夫球肘", "肱骨外上髁炎", "肱骨内上髁炎", "拧毛巾手肘疼", "端锅手肘疼"],
+    "en": ["tennis elbow", "lateral epicondylitis", "golfer's elbow", "medial epicondylitis"],
+    "ja": ["テニス肘", "ゴルフ肘", "上腕骨外側上顆炎", "上腕骨内側上顆炎"]
+  },
+  "R06": {
+    "zh": ["键盘手", "手麻", "半夜手麻甩手", "大拇指食指中指发麻", "正中神经卡压"],
+    "en": ["carpal tunnel syndrome", "CTS", "numb fingers", "median nerve compression"],
+    "ja": ["手根管症候群", "指先のしびれ"]
+  },
+  "R07": {
+    "zh": ["腰肌劳损", "慢性腰痛", "久坐腰疼", "弯腰搬东西闪腰", "急性腰扭伤", "后腰酸胀"],
+    "en": ["nonspecific low back pain", "chronic low back pain", "LBP", "lumbago"],
+    "ja": ["腰痛", "慢性腰痛", "ぎっくり腰", "腰がだるい"]
+  },
+  "R08": {
+    "zh": ["腰突", "腰间盘突出", "腰椎间盘突出症", "压迫坐骨神经", "腰疼带着腿麻", "放射性腿疼", "串麻"],
+    "en": ["sciatica", "lumbar disc herniation", "lumbar radiculopathy", "slipped disc"],
+    "ja": ["坐骨神経痛", "腰椎椎間板ヘルニア", "お尻から足へのしびれ"]
+  },
+  "R09": {
+    "zh": ["坐久了屁股窝疼", "臀部深处刺痛", "梨状肌卡压"],
+    "en": ["piriformis syndrome", "deep gluteal syndrome", "buttock pain"],
+    "ja": ["梨状筋症候群", "深殿部痛症候群", "お尻の奥が痛い"]
+  },
+  "R10": {
+    "zh": ["产后肚子松", "腹直肌裂开", "生完孩子肚子收不回去", "肚脐上下有条沟", "腹白线分离"],
+    "en": ["diastasis recti", "DRA", "postpartum abdominal separation"],
+    "ja": ["腹直筋離開", "産後のお腹のたるみ"]
+  },
+  "R11": {
+    "zh": ["打喷嚏漏尿", "大笑漏尿", "产后漏尿", "跑步漏尿", "盆底松弛"],
+    "en": ["stress urinary incontinence", "SUI", "leaking urine when coughing"],
+    "ja": ["尿もれ", "腹圧性尿失禁", "産後の尿漏れ"]
+  },
+  "R12": {
+    "zh": ["大转子滑囊炎", "臀中肌肌腱炎", "侧睡压着胯骨疼", "髋外侧疼"],
+    "en": ["greater trochanteric pain syndrome", "GTPS", "gluteal tendinopathy", "trochanteric bursitis", "outer hip pain"],
+    "ja": ["大転子痛症候群", "股関節の外側が痛い", "横向きで寝ると股関節が痛い"]
+  },
+  "R13": {
+    "zh": ["跑步膝", "髌骨软化", "髌骨软化症", "电影院膝", "蹲起膝盖响疼", "膝盖前侧疼"],
+    "en": ["patellofemoral pain syndrome", "PFPS", "runner's knee", "anterior knee pain", "chondromalacia patellae"],
+    "ja": ["膝蓋大腿痛症候群", "階段を下りると膝が痛い", "膝のお皿の周りが痛い"]
+  },
+  "R14": {
+    "zh": ["跑者膝", "髂胫束摩擦综合征", "长跑膝盖外侧刺痛", "下坡膝盖外侧疼"],
+    "en": ["iliotibial band syndrome", "ITBS", "IT band friction", "outer knee pain running"],
+    "ja": ["腸脛靱帯炎", "ランナー膝", "走ると膝の外側が痛い"]
+  },
+  "R15": {
+    "zh": ["老寒腿", "退行性关节炎", "骨性关节炎", "膝盖长骨刺", "膝关节软骨磨损", "早上起来膝盖僵硬"],
+    "en": ["knee osteoarthritis", "knee OA", "degenerative knee arthritis"],
+    "ja": ["変形性膝関節症", "膝の軟骨のすり減り"]
+  },
+  "R16": {
+    "zh": ["习惯性崴脚", "反复崴脚", "崴脚后遗症", "脚踝松", "脚腕松", "脚脖子松", "崴脚腕", "外踝韧带松弛"],
+    "en": ["chronic ankle instability", "CAI", "recurrent ankle sprain"],
+    "ja": ["慢性足関節不安定症", "足首の捻挫癖", "足首がゆるい"]
+  },
+  "R17": {
+    "zh": ["足底腱膜炎", "足跟痛", "脚后跟底刺痛", "睡醒踩地脚后跟疼", "脚后跟针扎疼", "早上第一步脚底像踩针", "跟骨骨刺疼"],
+    "en": ["plantar fasciitis", "plantar heel pain", "morning heel pain"],
+    "ja": ["足底腱膜炎", "足底筋膜炎", "朝の一歩目にかかとが痛い"]
+  },
+  "R18": {
+    "zh": ["跟腱炎", "阿基里斯腱炎", "跟腱肿痛", "跑步跟腱疼", "脚后跟上方筋疼"],
+    "en": ["Achilles tendinopathy", "Achilles tendinitis", "heel cord pain"],
+    "ja": ["アキレス腱炎", "アキレス腱障害", "かかとの上の筋が痛い"]
+  },
+  "1-1": {
+    "zh": ["颈深屈肌"],
+    "en": ["deep neck flexors", "deep neck flexor muscles", "longus colli", "longus capitis"],
+    "ja": ["頸深屈筋", "頸長筋", "頭長筋"]
+  },
+  "1-2": {
+    "zh": ["头后大直肌", "头后小直肌", "头上斜肌", "头下斜肌"],
+    "en": ["suboccipital muscles", "suboccipitals", "splenius capitis", "splenius colli", "semispinalis capitis"],
+    "ja": ["後頭下筋群", "頭板状筋", "頸板状筋", "頭半棘筋"]
+  },
+  "1-3": {
+    "zh": ["前斜角肌", "中斜角肌", "后斜角肌", "脖子两边的筋"],
+    "en": ["sternocleidomastoid", "SCM", "scalene muscles", "scalenes"],
+    "ja": ["胸鎖乳突筋", "斜角筋", "前斜角筋", "中斜角筋", "後斜角筋"]
+  },
+  "1-4": {
+    "zh": ["斜方肌降部", "斜方肌上束"],
+    "en": ["upper trapezius", "descending trapezius", "levator scapulae"],
+    "ja": ["僧帽筋上部", "僧帽筋下行部", "肩甲挙筋"]
+  },
+  "2-1": {
+    "zh": ["斜方肌横部", "斜方肌升部", "中斜方肌", "下斜方肌", "大菱形肌", "小菱形肌"],
+    "en": ["middle trapezius", "lower trapezius", "rhomboid major", "rhomboid minor", "rhomboids"],
+    "ja": ["僧帽筋中部", "僧帽筋下部", "菱形筋", "大菱形筋", "小菱形筋"]
+  },
+  "2-2": {
+    "zh": ["鲨鱼线"],
+    "en": ["serratus anterior", "boxer's muscle"],
+    "ja": ["前鋸筋"]
+  },
+  "2-3": {
+    "zh": [],
+    "en": ["pectoralis minor", "pec minor"],
+    "ja": ["小胸筋"]
+  },
+  "2-4": {
+    "zh": ["胸肌", "上胸", "下胸"],
+    "en": ["pectoralis major", "pec major", "pecs", "chest muscles"],
+    "ja": ["大胸筋"]
+  },
+  "2-5": {
+    "zh": ["三角肌前束", "三角肌中束", "三角肌后束", "肩前束", "肩中束", "肩后束"],
+    "en": ["deltoid", "deltoid muscle", "anterior deltoid", "lateral deltoid", "posterior deltoid"],
+    "ja": ["三角筋"]
+  },
+  "2-6": {
+    "zh": ["肩袖肌群", "旋转肌袖"],
+    "en": ["rotator cuff", "rotator cuff muscles", "supraspinatus", "infraspinatus", "teres minor", "subscapularis"],
+    "ja": ["回旋筋腱板", "ローテーターカフ", "棘上筋", "棘下筋", "小円筋", "肩甲下筋"]
+  },
+  "2-7": {
+    "zh": ["背阔"],
+    "en": ["latissimus dorsi", "lats", "teres major"],
+    "ja": ["広背筋", "大円筋"]
+  },
+  "3-1": {
+    "zh": ["二头肌", "大臂前面", "喙肱肌"],
+    "en": ["biceps brachii", "biceps", "brachialis", "coracobrachialis"],
+    "ja": ["上腕二頭筋", "上腕筋", "烏口腕筋"]
+  },
+  "3-2": {
+    "zh": ["三头肌", "拜拜肉", "大臂后面"],
+    "en": ["triceps brachii", "triceps", "anconeus"],
+    "ja": ["上腕三頭筋", "肘筋"]
+  },
+  "3-3": {
+    "zh": ["前臂肌群", "肱桡肌", "腕屈肌", "腕伸肌"],
+    "en": ["forearm flexors", "forearm extensors", "forearm muscles", "brachioradialis"],
+    "ja": ["前腕筋群", "前腕屈筋群", "前腕伸筋群", "腕橈骨筋"]
+  },
+  "4-1": {
+    "zh": ["横膈膜"],
+    "en": ["diaphragm", "thoracic diaphragm", "respiratory diaphragm"],
+    "ja": ["横隔膜"]
+  },
+  "4-2": {
+    "zh": ["腹斜肌", "人鱼线"],
+    "en": ["transversus abdominis", "TVA", "internal oblique", "external oblique", "deep abdominal muscles"],
+    "ja": ["腹横筋", "内腹斜筋", "外腹斜筋"]
+  },
+  "4-3": {
+    "zh": ["腹肌", "八块腹肌", "六块腹肌", "马甲线"],
+    "en": ["rectus abdominis", "six-pack abs", "abdominal rectus"],
+    "ja": ["腹直筋"]
+  },
+  "4-4": {
+    "zh": ["髂肋肌", "最长肌", "棘肌"],
+    "en": ["erector spinae", "iliocostalis", "longissimus", "spinalis"],
+    "ja": ["脊柱起立筋", "腸肋筋", "最長筋", "棘筋"]
+  },
+  "4-5": {
+    "zh": [],
+    "en": ["multifidus", "lumbar multifidus", "multifidus muscle"],
+    "ja": ["多裂筋"]
+  },
+  "4-6": {
+    "zh": [],
+    "en": ["quadratus lumborum", "QL", "quadratus lumborum muscle"],
+    "ja": ["腰方形筋"]
+  },
+  "4-7": {
+    "zh": ["盆底肌群", "肛提肌", "凯格尔"],
+    "en": ["pelvic floor muscles", "pelvic floor", "levator ani", "PFM"],
+    "ja": ["骨盤底筋群", "骨盤底筋", "肛門挙筋"]
+  },
+  "5-1": {
+    "zh": ["腰大肌", "髂肌", "屈髋肌"],
+    "en": ["iliopsoas", "psoas major", "iliacus", "hip flexor muscles"],
+    "ja": ["腸腰筋", "大腰筋", "腸骨筋"]
+  },
+  "5-2": {
+    "zh": [],
+    "en": ["gluteus maximus", "glute max"],
+    "ja": ["大殿筋", "大臀筋"]
+  },
+  "5-3": {
+    "zh": ["髋外展肌"],
+    "en": ["gluteus medius", "gluteus minimus", "glute med", "hip abductors"],
+    "ja": ["中殿筋", "小殿筋", "中臀筋", "小臀筋"]
+  },
+  "5-4": {
+    "zh": ["闭孔内肌", "闭孔外肌", "上孖肌", "下孖肌", "股方肌", "深层外旋六肌"],
+    "en": ["deep external rotators of hip", "piriformis", "obturator internus", "quadratus femoris"],
+    "ja": ["深層外旋六筋", "梨状筋", "内閉鎖筋", "大腿方形筋"]
+  },
+  "5-5": {
+    "zh": [],
+    "en": ["tensor fasciae latae", "TFL", "iliotibial band", "iliotibial tract", "ITB"],
+    "ja": ["大腿筋膜張筋", "腸脛靱帯"]
+  },
+  "5-6": {
+    "zh": ["大腿内收肌", "长收肌", "短收肌", "大收肌", "股薄肌", "耻骨肌"],
+    "en": ["hip adductors", "hip adductor muscles", "adductor magnus", "adductor longus", "gracilis", "pectineus"],
+    "ja": ["内転筋群", "大内転筋", "長内転筋", "短内転筋", "薄筋", "恥骨筋"]
+  },
+  "6-1": {
+    "zh": ["股直肌", "股内侧肌", "股外侧肌", "股中间肌", "大腿前侧"],
+    "en": ["quadriceps femoris", "quadriceps", "quads", "rectus femoris", "vastus medialis", "vastus lateralis", "VMO"],
+    "ja": ["大腿四頭筋", "大腿直筋", "内側広筋", "外側広筋", "中間広筋"]
+  },
+  "6-2": {
+    "zh": ["大腿后侧", "大腿后群", "股二头肌", "半腱肌", "半膜肌"],
+    "en": ["hamstrings", "hamstring muscles", "biceps femoris", "semitendinosus", "semimembranosus"],
+    "ja": ["ハムストリングス", "大腿二頭筋", "半腱様筋", "半膜様筋"]
+  },
+  "7-1": {
+    "zh": ["小腿三头肌", "小腿肚子", "跟腱"],
+    "en": ["triceps surae", "gastrocnemius", "soleus", "calf muscles", "calves"],
+    "ja": ["下腿三頭筋", "腓腹筋", "ヒラメ筋", "ふくらはぎ"]
+  },
+  "7-2": {
+    "zh": [],
+    "en": ["tibialis anterior", "shin muscle"],
+    "ja": ["前脛骨筋"]
+  },
+  "7-3": {
+    "zh": [],
+    "en": ["tibialis posterior", "posterior tibialis"],
+    "ja": ["後脛骨筋"]
+  },
+  "7-4": {
+    "zh": ["腓骨肌", "腓骨肌群"],
+    "en": ["fibularis longus", "fibularis brevis", "peroneus longus", "peroneals"],
+    "ja": ["腓骨筋", "長腓骨筋", "短腓骨筋"]
+  },
+  "7-5": {
+    "zh": ["足底腱膜", "足内在肌", "拇展肌"],
+    "en": ["intrinsic foot muscles", "plantar fascia", "plantar aponeurosis", "abductor hallucis"],
+    "ja": ["足内在筋", "足底腱膜", "足底筋膜", "母趾外転筋"]
+  },
+  "B01": {
+    "zh": ["肌筋膜经线", "筋膜链", "后表线", "前表线", "体侧线", "螺旋线", "前深线", "手臂线", "功能线", "托马斯迈尔斯"],
+    "en": ["Anatomy Trains", "Thomas Myers", "myofascial meridians", "superficial back line", "deep front line"],
+    "ja": ["アナトミートレイン", "筋膜経線", "浅後線", "深前線"]
+  }
+}

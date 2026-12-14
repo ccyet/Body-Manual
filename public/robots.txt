@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /body-asymmetry-guide/viewer-sample/
+Disallow: /viewer-sample/
+
+Sitemap: https://ccyet.github.io/body-asymmetry-guide/sitemap.xml
