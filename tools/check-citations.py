@@ -477,7 +477,8 @@ def classify_grade_a_record(rec: dict, line: str) -> tuple[str, str]:
             "conflict",
             f"标题显示为研究或系统综述方案（Protocol），尚未产出综述或指南结论（pubtype={raw_pubtypes}）",
         )
-    if COMMENTARY_TITLE_RE.search(clean_title):
+    # PubMed 已明确标成系统综述、荟萃分析或指南时，不因标题以 Response to 之类开头就判成述评
+    if COMMENTARY_TITLE_RE.search(clean_title) and not (pts_set & FORMAL_A_PUBTYPES):
         return (
             "conflict",
             f"标题显示为社论、述评或读者来信（pubtype={raw_pubtypes}），不能因提及指南或综述放行",

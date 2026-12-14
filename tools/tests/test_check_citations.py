@@ -467,5 +467,22 @@ class CheckCitationsOfflineTests(unittest.TestCase):
         self.assertEqual(tmp_leftovers, [], "原子替换后不应残留临时缓存文件")
 
 
+class GradeATitlePrefixTest(unittest.TestCase):
+    """PubMed 已标成系统综述的文献，标题以 Response to 开头也不能被判成述评。"""
+
+    def test_systematic_review_titled_response_to_is_not_commentary(self) -> None:
+        rec = make_pubmed_record(
+            "30000099",
+            title="Response to exercise in adults: a systematic review.",
+            pubtype=["Journal Article", "Systematic Review"],
+            doi="10.1000/resp.99",
+        )
+        verdict, _ = cc.classify_grade_a_record(rec, "- [1] X 等. 2020. J. PMID: 30000099. 证据等级：A。")
+        self.assertNotEqual(verdict, "conflict")
+        rec2 = make_pubmed_record("30000098", title="Response to: a new guideline.", pubtype=["Letter"], doi="10.1000/resp.98")
+        verdict2, _ = cc.classify_grade_a_record(rec2, "- [2] Y 等. 2020. J. PMID: 30000098. 证据等级：A。")
+        self.assertEqual(verdict2, "conflict")
+
+
 if __name__ == "__main__":
     unittest.main()
