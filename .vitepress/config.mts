@@ -513,8 +513,8 @@ export default defineConfig({
             T[i + 1].content = `出处（${n} 条）`
             T.splice(i + 3, 0, html('<span class="refs-hint"></span></summary><div class="refs-body">'))
             T.splice(i, 0, html('<details class="refs"><summary><span class="refs-caret" aria-hidden="true"></span>'))
-          } else if (name === '对应视频' && T.slice(i + 3, end).filter((t) => t.type === 'inline').map((t) => t.content.trim()).join('') === '暂无') {
-            // 没有视频的条目不留一个只写「暂无」的空栏目
+          } else if (name === '对应视频' && T.slice(i + 3, end).filter((t) => t.type === 'inline').map((t) => t.content.trim()).join('').length <= 2) {
+            // 这一栏只写「有。」或「暂无」，网页上由条目开头的「视频动作」一行交代，不再单留一个栏目
             T.splice(i, end - i)
           } else if (name === '先说结论' || name === '该去医院的信号') {
             const cls = name === '先说结论' ? 'sec-summary' : 'sec-alert'
