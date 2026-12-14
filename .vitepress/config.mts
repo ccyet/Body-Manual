@@ -395,7 +395,7 @@ export default defineConfig({
   lang: 'zh-CN',
   title: '身体问题索引',
   titleTemplate: ':title · 身体问题索引',
-  description: '常见的体态、功能、康复问题，按通俗说法查：它算不算问题、身体里发生了什么、怎么练，附证据等级和出处。',
+  description: '按通俗说法或部位查 46 个常见体态、功能、康复问题和 34 张肌群卡片：结构在身体哪里、研究怎么说、平时可以怎么练，附证据等级和出处。',
   base: BASE,
   cleanUrls: true,
   // README 留给 GitHub，网站上作「阅读说明」；首页是单独的 index.md
