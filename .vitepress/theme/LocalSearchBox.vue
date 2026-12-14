@@ -36,6 +36,7 @@ import {
   type Ref,
 } from 'vue'
 import { resolveResultSection, type SectionTuple } from './search-section.mjs'
+import { isSearchWarm } from './interactions'
 
 const emit = defineEmits<{
   (e: 'close'): void
@@ -131,10 +132,15 @@ const activeTokenize = computed<(text: string, fieldName?: string) => string[]>(
     : (t: string) => t.toLowerCase().split(/\s+/).filter(Boolean)
 })
 
-const searchIndex = computedAsync(async () =>
-  markRaw(
+// 索引已经预取到手时立刻用；还没取到时，等弹窗的进场动画走完再去取和解析，免得开场卡一帧
+const afterOpen = isSearchWarm() || !inBrowser ? Promise.resolve() : new Promise<void>((r) => window.setTimeout(r, 240))
+
+const searchIndex = computedAsync(async () => {
+  await afterOpen
+  const data = (await searchIndexData.value[localeIndex.value]?.())?.default
+  return markRaw(
     MiniSearch.loadJSON<Result>(
-      (await searchIndexData.value[localeIndex.value]?.())?.default,
+      data,
       {
         fields: ['exact', 'title', 'titles', 'alias', 'text'],
         storeFields: ['title', 'titles', 'sections'],
@@ -149,8 +155,8 @@ const searchIndex = computedAsync(async () =>
           theme.value.search.options?.miniSearch?.options),
       },
     ),
-  ),
-)
+  )
+})
 
 const disableQueryPersistence = computed(() => {
   return (
