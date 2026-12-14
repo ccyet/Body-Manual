@@ -119,7 +119,9 @@ function jumpToRef(a: HTMLAnchorElement) {
     const b = back
     if (!b) return
     clearBack()
-    scrollToY(window.scrollY + b.from.getBoundingClientRect().top - b.top)
+    // 窗口变矮后原来的位置可能已经在屏幕外，那就放到屏幕中间
+    const keep = b.top >= 0 && b.top <= window.innerHeight - 20 ? b.top : window.innerHeight / 2
+    scrollToY(window.scrollY + b.from.getBoundingClientRect().top - keep)
     flash(b.from.closest('.cite'))
   })
   const r = li.getBoundingClientRect()

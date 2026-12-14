@@ -690,7 +690,8 @@ function onMouseMove(e: MouseEvent) {
 }
 .shell { animation: sb-in var(--dur-panel) var(--ease-out) both; }
 .closing .backdrop { animation: sb-fade var(--dur-state) var(--ease-standard) reverse both; }
-.closing { pointer-events: none; }
+/* 退场时弹窗本身不再接收点击；遮罩继续挡着，直到卸载，免得第二下点穿到底下的页面 */
+.closing .shell { pointer-events: none; }
 .closing .shell { animation: sb-out var(--dur-state) var(--ease-standard) both; }
 @keyframes sb-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes sb-in { from { opacity: 0; transform: translateY(-8px) scale(0.985); } to { opacity: 1; transform: none; } }
