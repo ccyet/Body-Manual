@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import matter from 'gray-matter'
+import { TRAILING_SECTION_PHRASE_RE_SOURCE, TRAIN_INTENT_RE_SOURCE } from './theme/search-section.mjs'
 
 const ROOT = path.resolve(__dirname, '..')
 const REPO = 'https://github.com/ccyet/body-asymmetry-guide'
@@ -169,6 +170,128 @@ for (const e of all) {
 }
 const EXCLUDED_SEARCH_FILES = new Set(['index.md', 'README.md', '阅读说明.md', '索引_按问题.md', '索引_按部位.md'])
 const SEARCH_FIELD_SEP = '\n\u0000\n'
+
+// 将共用栏目词表内联进纯函数体，兼容 VitePress 序列化到前端时的 new Function 反序列化，避免外部闭包引用报错
+function buildSelfContainedTokenize(trailingSectionReSrc: string, trainIntentReSrc: string) {
+  const fnTemplate = (text: string, fieldName?: string) => {
+    const str = String(text ?? '')
+    if (!str) return []
+    const stopZh = new Set([
+      '怎么', '么办', '么练', '需要', '是不', '不是', '之后', '总是', '为什', '什么',
+      '起来', '可以', '算不', '不算', '特别', '明明', '正常', '常吗', '咋办',
+      '时候', '一下', '反倒', '几个', '还是', '老是', '觉得', '感觉', '回事', '叫什',
+    ])
+    const lowSpecBg = new Set([
+      '一边', '边高', '边低', '边长', '边短', '两块', '四块', '这一', '一段', '一片',
+      '一层', '两条', '一大', '大片', '那根', '那块', '那层', '最大', '有点', '到底',
+      '肌肉', '小肌', '的肌',
+    ])
+    const stopEn = new Set([
+      'the', 'of', 'in', 'and', 'to', 'for', 'with', 'on', 'at', 'by', 'from',
+      'is', 'are', 'my', 'how', 'why', 'what', 'when', 'do', 'does', 'can',
+    ])
+    const isHighField = fieldName === 'exact' || fieldName === 'title' || fieldName === 'alias'
+    const norm = str
+      .toLowerCase()
+      .replace(/疼/g, '痛')
+      .replace(/靱/g, '靭')
+      .replace(/頸/g, '頚')
+      .replace(/踇/g, '拇')
+      .replace(/𧿹/gu, '拇')
+      .replace(/膕/g, '腘')
+
+    if (fieldName === 'exact') {
+      const out: string[] = []
+      for (const rawItem of norm.split('|')) {
+        const item = rawItem.trim()
+        if (!item) continue
+        if (/^[a-z0-9.\-\s']+$/i.test(item)) {
+          const clean = item.replace(/\s+/g, ' ').trim()
+          if (clean) out.push(`^${clean}$`)
+        } else {
+          const cjk = item.replace(/[^\u3400-\u9fff\u3040-\u30ffa-z0-9]/g, '')
+          if (cjk.length >= 2 && cjk.length <= 10 && !lowSpecBg.has(cjk)) {
+            out.push(`^${cjk}$`)
+          }
+        }
+      }
+      return out
+    }
+
+    const out: string[] = []
+    if (fieldName === undefined) {
+      const pushExactCandidate = (cand: string) => {
+        const t = cand.trim()
+        if (!t) return
+        if (/^[a-z0-9.\-\s']+$/i.test(t)) {
+          const clean = t.replace(/\s+/g, ' ')
+          if (clean.length >= 2 && clean.length <= 40) out.push(`^${clean}$`)
+        } else {
+          const onlyCjk = t.replace(/[^\u3400-\u9fff\u3040-\u30ffa-z0-9]/g, '')
+          if (onlyCjk.length >= 2 && onlyCjk.length <= 10 && t.length <= 12) {
+            out.push(`^${onlyCjk}$`)
+          }
+        }
+      }
+      pushExactCandidate(norm)
+      // 与 search-section.mjs 共用同一份栏目意图词表剥离尾部栏目词（保留「症候群/综合征/炎/病」等疾病词尾）
+      const trailingSectionRe = new RegExp('__TRAILING_SECTION_RE__', 'g')
+      const strippedTopic = norm.replace(trailingSectionRe, '').trim()
+      if (strippedTopic && strippedTopic !== norm.trim()) {
+        pushExactCandidate(strippedTopic)
+      }
+      const trainIntentRe = new RegExp('__TRAIN_INTENT_RE__')
+      if (trainIntentRe.test(norm)) {
+        out.push('练法')
+      }
+    }
+
+    if (!isHighField) {
+      if (/(?:一边|一侧|左右|两边)[\u3400-\u9fff]{0,4}[高低]|[高低][\u3400-\u9fff]{0,2}(?:一边|一侧)|一[\u3400-\u9fff]?高一[\u3400-\u9fff]?低/.test(norm)) {
+        out.push('高低', '不对称')
+        if (norm.includes('肩')) out.push('肩部')
+        if (norm.includes('胯')) out.push('高低胯')
+      }
+      if (/(?:一边|一侧|左右|两边)[\u3400-\u9fff]{0,4}[长短]|[长短][\u3400-\u9fff]{0,2}(?:一边|一侧)|一[\u3400-\u9fff]?长一[\u3400-\u9fff]?短/.test(norm)) {
+        out.push('长短', '不等')
+        if (norm.includes('腿')) out.push('短腿')
+      }
+    }
+
+    for (const run of norm.match(/[\u3400-\u9fff\u3040-\u30ff]+|[a-z0-9.\-]+/g) ?? []) {
+      if (/^[a-z0-9.\-]+$/.test(run)) {
+        const w = run.replace(/^\.+|\.+$/g, '')
+        if (w && !stopEn.has(w)) out.push(w)
+        continue
+      }
+      if (run.includes('蹲') && run.length > 1) out.push('蹲')
+      if (run.length === 1) {
+        if (!stopZh.has(run)) out.push(run)
+        continue
+      }
+      if (run.length === 2) {
+        if (!stopZh.has(run) && !(isHighField && lowSpecBg.has(run))) out.push(run)
+        continue
+      }
+      for (let i = 0; i < run.length - 1; i++) {
+        const bg = run.slice(i, i + 2)
+        if (!stopZh.has(bg) && !(isHighField && lowSpecBg.has(bg))) out.push(bg)
+      }
+    }
+    return out
+  }
+
+  const compiledSrc = fnTemplate
+    .toString()
+    .replace(/['"]__TRAILING_SECTION_RE__['"]/, JSON.stringify(trailingSectionReSrc))
+    .replace(/['"]__TRAIN_INTENT_RE__['"]/, JSON.stringify(trainIntentReSrc))
+  if (compiledSrc.includes('__TRAILING_SECTION_RE__') || compiledSrc.includes('__TRAIN_INTENT_RE__')) {
+    throw new Error('搜索分词函数内联共用栏目词表失败')
+  }
+  return new Function(`return (${compiledSrc})`)() as (text: string, fieldName?: string) => string[]
+}
+
+const searchTokenize = buildSelfContainedTokenize(TRAILING_SECTION_PHRASE_RE_SOURCE, TRAIN_INTENT_RE_SOURCE)
 
 function stripHtmlToPlain(rawHtml: string): string {
   return rawHtml
@@ -535,117 +658,8 @@ export default defineConfig({
               }
               return doc[fieldName]
             },
-            // 规范名与无歧义完整别名走 exact 整词匹配；正文保留左右差异与单双字信息，泛词（一边/到底/肌肉）不在标题与别名高倍放大
-            tokenize: (text: string, fieldName?: string) => {
-              const str = String(text ?? '')
-              if (!str) return []
-              const stopZh = new Set([
-                '怎么', '么办', '么练', '需要', '是不', '不是', '之后', '总是', '为什', '什么',
-                '起来', '可以', '算不', '不算', '特别', '明明', '正常', '常吗', '咋办',
-                '时候', '一下', '反倒', '几个', '还是', '老是', '觉得', '感觉', '回事', '叫什',
-              ])
-              const lowSpecBg = new Set([
-                '一边', '边高', '边低', '边长', '边短', '两块', '四块', '这一', '一段', '一片',
-                '一层', '两条', '一大', '大片', '那根', '那块', '那层', '最大', '有点', '到底',
-                '肌肉', '小肌', '的肌',
-              ])
-              const stopEn = new Set([
-                'the', 'of', 'in', 'and', 'to', 'for', 'with', 'on', 'at', 'by', 'from',
-                'is', 'are', 'my', 'how', 'why', 'what', 'when', 'do', 'does', 'can',
-              ])
-              const isHighField = fieldName === 'exact' || fieldName === 'title' || fieldName === 'alias'
-              const norm = str
-                .toLowerCase()
-                .replace(/疼/g, '痛')
-                .replace(/靱/g, '靭')
-                .replace(/頸/g, '頚')
-                .replace(/踇/g, '拇')
-                .replace(/𧿹/gu, '拇')
-                .replace(/膕/g, '腘')
-
-              if (fieldName === 'exact') {
-                const out: string[] = []
-                for (const rawItem of norm.split('|')) {
-                  const item = rawItem.trim()
-                  if (!item) continue
-                  if (/^[a-z0-9.\-\s']+$/i.test(item)) {
-                    const clean = item.replace(/\s+/g, ' ').trim()
-                    if (clean) out.push(`^${clean}$`)
-                  } else {
-                    const cjk = item.replace(/[^\u3400-\u9fff\u3040-\u30ffa-z0-9]/g, '')
-                    if (cjk.length >= 2 && cjk.length <= 10 && !lowSpecBg.has(cjk)) {
-                      out.push(`^${cjk}$`)
-                    }
-                  }
-                }
-                return out
-              }
-
-              const out: string[] = []
-              if (fieldName === undefined) {
-                const pushExactCandidate = (cand: string) => {
-                  const t = cand.trim()
-                  if (!t) return
-                  if (/^[a-z0-9.\-\s']+$/i.test(t)) {
-                    const clean = t.replace(/\s+/g, ' ')
-                    if (clean.length >= 2 && clean.length <= 40) out.push(`^${clean}$`)
-                  } else {
-                    const onlyCjk = t.replace(/[^\u3400-\u9fff\u3040-\u30ffa-z0-9]/g, '')
-                    if (onlyCjk.length >= 2 && onlyCjk.length <= 10 && t.length <= 12) {
-                      out.push(`^${onlyCjk}$`)
-                    }
-                  }
-                }
-                pushExactCandidate(norm)
-                // 先剥离明确的栏目短语（不剥「症候群/综合征/炎/病」等疾病词尾），让「股二头肌在哪里」「棘肌在哪里」「跟腱在哪里」保留主题词完整匹配
-                const strippedTopic = norm
-                  .replace(
-                    /(?:的)?(?:该去医院的信号|什么时候该?去医院|什么情况该?去医院|去医院的?信号|就医信号|多久能看到变化|常见说法[，,\s]*哪些站得住|常见说法|常被误会的地方|身体里发生了什么|为什么会痛[：:\s]*已知的和常见误会|为什么会痛|它?算不算问题|自己怎么查|研究怎么说|我们的做法|先说结论|对应视频|怎么自查|如何自查|怎么查|如何查|自查|怎么练|如何练|练法|跟练|在哪里|在哪儿|在什么位置|管什么|有什么用|什么作用|是什么)[？?！!。，,\s]*$/g,
-                    '',
-                  )
-                  .trim()
-                if (strippedTopic && strippedTopic !== norm.trim()) {
-                  pushExactCandidate(strippedTopic)
-                }
-                if (/怎么练|如何练/.test(norm)) {
-                  out.push('练法')
-                }
-              }
-
-              if (!isHighField) {
-                if (/(?:一边|一侧|左右|两边)[\u3400-\u9fff]{0,4}[高低]|[高低][\u3400-\u9fff]{0,2}(?:一边|一侧)|一[\u3400-\u9fff]?高一[\u3400-\u9fff]?低/.test(norm)) {
-                  out.push('高低', '不对称')
-                  if (norm.includes('肩')) out.push('肩部')
-                  if (norm.includes('胯')) out.push('高低胯')
-                }
-                if (/(?:一边|一侧|左右|两边)[\u3400-\u9fff]{0,4}[长短]|[长短][\u3400-\u9fff]{0,2}(?:一边|一侧)|一[\u3400-\u9fff]?长一[\u3400-\u9fff]?短/.test(norm)) {
-                  out.push('长短', '不等')
-                  if (norm.includes('腿')) out.push('短腿')
-                }
-              }
-
-              for (const run of norm.match(/[\u3400-\u9fff\u3040-\u30ff]+|[a-z0-9.\-]+/g) ?? []) {
-                if (/^[a-z0-9.\-]+$/.test(run)) {
-                  const w = run.replace(/^\.+|\.+$/g, '')
-                  if (w && !stopEn.has(w)) out.push(w)
-                  continue
-                }
-                if (run.includes('蹲') && run.length > 1) out.push('蹲')
-                if (run.length === 1) {
-                  if (!stopZh.has(run)) out.push(run)
-                  continue
-                }
-                if (run.length === 2) {
-                  if (!stopZh.has(run) && !(isHighField && lowSpecBg.has(run))) out.push(run)
-                  continue
-                }
-                for (let i = 0; i < run.length - 1; i++) {
-                  const bg = run.slice(i, i + 2)
-                  if (!stopZh.has(bg) && !(isHighField && lowSpecBg.has(bg))) out.push(bg)
-                }
-              }
-              return out
-            },
+            // 规范名与无歧义完整别名走 exact 整词匹配；栏目词表由 search-section.mjs 统一内联注入，无外部闭包依赖
+            tokenize: searchTokenize,
           },
           searchOptions: { combineWith: 'OR', fuzzy: false, prefix: true, boost: { exact: 24, title: 8, alias: 6, titles: 2, text: 1 } },
         },

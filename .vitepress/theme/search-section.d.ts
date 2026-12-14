@@ -9,6 +9,9 @@ export interface SearchEntryResult {
   [key: string]: any
 }
 
+export const TRAILING_SECTION_PHRASE_RE_SOURCE: string
+export const TRAIN_INTENT_RE_SOURCE: string
+
 export function resolveResultSection<T extends SearchEntryResult>(
   raw: T,
   query: string,

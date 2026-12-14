@@ -96,7 +96,7 @@ export function extractHeadingsFromBuiltHtml(fullHtml) {
   return { h1Anchor, subsections }
 }
 
-// 解析真实 <meta name="robots" content="..."> 元素（必须先剥除 HTML 注释，防止把注释当成有效标签）
+// 解析真实 <meta name="robots" content="..."> 元素（先剥除 HTML 注释，并按完整属性名匹配，拒绝 data-name / data-content 等伪属性）
 export function hasRealRobotsNoindexMeta(fullHtml) {
   const clean = fullHtml
     .replace(/<!--[\s\S]*?-->/g, '')
@@ -106,10 +106,14 @@ export function hasRealRobotsNoindexMeta(fullHtml) {
   const headHtml = headMatch ? headMatch[1] : clean
   for (const m of headHtml.matchAll(/<meta\b([^>]*)>/gi)) {
     const attrs = m[1]
-    const nameM = attrs.match(/\bname\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i)
-    const contentM = attrs.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i)
-    const nameVal = (nameM?.[1] ?? nameM?.[2] ?? nameM?.[3] ?? '').trim().toLowerCase()
-    const contentVal = (contentM?.[1] ?? contentM?.[2] ?? contentM?.[3] ?? '').trim().toLowerCase()
+    let nameVal = ''
+    let contentVal = ''
+    for (const am of attrs.matchAll(/(?:^|\s)([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g)) {
+      const attrName = am[1].toLowerCase()
+      const attrVal = (am[2] ?? am[3] ?? am[4] ?? '').trim().toLowerCase()
+      if (attrName === 'name') nameVal = attrVal
+      else if (attrName === 'content') contentVal = attrVal
+    }
     if (nameVal === 'robots' && contentVal.split(/[\s,]+/).includes('noindex')) {
       return true
     }
@@ -341,10 +345,13 @@ export function validateIndexAndStaticOutputs({
   assertQuery('股二头肌', '6-2', { '^股二头肌$': ['exact'] }, '在哪里')
   assertQuery('股二头肌在哪里', '6-2', { '^股二头肌$': ['exact'] }, '在哪里')
   assertQuery('股二头肌管什么', '6-2', { '^股二头肌$': ['exact'] }, '管什么')
+  assertQuery('股二头肌怎么练', '6-2', { '^股二头肌$': ['exact'] })
+  assertQuery('股二头肌怎么锻炼', '6-2', { '^股二头肌$': ['exact'] })
   assertQuery('肱二头肌', '3-1', { '^肱二头肌$': ['exact'] }, '在哪里')
   assertQuery('肱二头肌在哪里', '3-1', { '^肱二头肌$': ['exact'] }, '在哪里')
   assertQuery('棘肌', '4-4', { '^棘肌$': ['exact'] }, '在哪里')
   assertQuery('棘肌在哪里', '4-4', { '^棘肌$': ['exact'] }, '在哪里')
+  assertQuery('棘肌怎么锻炼', '4-4', { '^棘肌$': ['exact'] })
   assertQuery('跟腱', '7-1', { '^跟腱$': ['exact'] }, '在哪里')
   assertQuery('跟腱在哪里', '7-1', { '^跟腱$': ['exact'] }, '在哪里')
   assertQuery('梨状筋', '5-4', { '^梨状筋$': ['exact'] }, '在哪里')
@@ -477,29 +484,38 @@ export function validateIndexAndStaticOutputs({
 function findHeadlessBrowserBinary() {
   if (process.env.CHROME_BIN && fs.existsSync(process.env.CHROME_BIN)) return process.env.CHROME_BIN
   const candidates = []
-  const pwCache = path.join(os.homedir(), 'Library/Caches/ms-playwright')
-  const linuxPwCache = path.join(os.homedir(), '.cache/ms-playwright')
-  for (const base of [pwCache, linuxPwCache]) {
-    if (fs.existsSync(base)) {
-      for (const sub of fs.readdirSync(base).sort().reverse()) {
+  if (process.platform === 'darwin') {
+    // 本机 macOS 仅使用 Playwright 缓存的无头 chrome-headless-shell，不调用系统桌面 Google Chrome.app
+    const pwCache = path.join(os.homedir(), 'Library/Caches/ms-playwright')
+    if (fs.existsSync(pwCache)) {
+      for (const sub of fs.readdirSync(pwCache).sort().reverse()) {
         for (const rel of [
           'chrome-headless-shell-mac-arm64/chrome-headless-shell',
           'chrome-headless-shell-mac-x64/chrome-headless-shell',
-          'chrome-headless-shell-linux64/chrome-headless-shell',
-          'chrome-linux/chrome',
         ]) {
-          candidates.push(path.join(base, sub, rel))
+          candidates.push(path.join(pwCache, sub, rel))
         }
       }
     }
+  } else {
+    const linuxPwCache = path.join(os.homedir(), '.cache/ms-playwright')
+    if (fs.existsSync(linuxPwCache)) {
+      for (const sub of fs.readdirSync(linuxPwCache).sort().reverse()) {
+        for (const rel of [
+          'chrome-headless-shell-linux64/chrome-headless-shell',
+          'chrome-linux/chrome',
+        ]) {
+          candidates.push(path.join(linuxPwCache, sub, rel))
+        }
+      }
+    }
+    candidates.push(
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium-browser',
+      '/usr/bin/chromium',
+    )
   }
-  candidates.push(
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/usr/bin/google-chrome',
-    '/usr/bin/google-chrome-stable',
-    '/usr/bin/chromium-browser',
-    '/usr/bin/chromium',
-  )
   return candidates.find((p) => fs.existsSync(p)) ?? null
 }
 
@@ -550,7 +566,7 @@ export async function runProductionBrowserSmokeTest(distDir) {
   const chromeBin = findHeadlessBrowserBinary()
   if (!chromeBin) {
     errs.push('[ERR_NO_BROWSER] 未找到无头 Chromium/Chrome 可执行文件，无法执行发布前浏览器冒烟测试')
-    return errs
+    return { errs, browserLabel: '' }
   }
 
   const { server, port } = await startStaticDistServer(distDir)
@@ -572,8 +588,10 @@ export async function runProductionBrowserSmokeTest(distDir) {
     { stdio: ['ignore', 'pipe', 'pipe'] },
   )
 
+  let browserClient = null
   let browserWs = null
   let pageWs = null
+  let browserLabel = chromeBin
   try {
     const wsUrl = await new Promise((resolve, reject) => {
       let stderr = ''
@@ -592,35 +610,67 @@ export async function runProductionBrowserSmokeTest(distDir) {
       })
     })
 
-    const makeRpc = async (url) => {
+    const makeRpc = async (url, connectTimeoutMs = 10000) => {
       const ws = new WebSocket(url)
       await new Promise((resolve, reject) => {
-        ws.addEventListener('open', resolve, { once: true })
-        ws.addEventListener('error', reject, { once: true })
+        const timer = setTimeout(() => {
+          try { ws.close() } catch {}
+          reject(new Error(`CDP WebSocket 握手超时 (${connectTimeoutMs}ms): ${url}`))
+        }, connectTimeoutMs)
+        ws.addEventListener('open', () => { clearTimeout(timer); resolve() }, { once: true })
+        ws.addEventListener('error', (ev) => {
+          clearTimeout(timer)
+          reject(new Error(`CDP WebSocket 连接失败: ${ev?.message ?? url}`))
+        }, { once: true })
       })
       let nextId = 1
+      let closedReason = ''
       const pending = new Map()
+      const rejectAllPending = (reason) => {
+        closedReason = closedReason || reason
+        for (const [id, entry] of pending.entries()) {
+          clearTimeout(entry.timer)
+          pending.delete(id)
+          entry.reject(new Error(closedReason))
+        }
+      }
+      ws.addEventListener('close', () => rejectAllPending(`CDP WebSocket 已断开: ${url}`))
+      ws.addEventListener('error', (ev) => rejectAllPending(`CDP WebSocket 异常断开: ${ev?.message ?? url}`))
       ws.addEventListener('message', (ev) => {
-        const msg = JSON.parse(String(ev.data))
+        let msg
+        try { msg = JSON.parse(String(ev.data)) } catch { return }
         if (msg.id && pending.has(msg.id)) {
-          const { resolve, reject } = pending.get(msg.id)
+          const entry = pending.get(msg.id)
+          clearTimeout(entry.timer)
           pending.delete(msg.id)
-          if (msg.error) reject(new Error(msg.error.message))
-          else resolve(msg.result)
+          if (msg.error) entry.reject(new Error(`CDP ${entry.method} 报错: ${msg.error.message}`))
+          else entry.resolve(msg.result)
         }
       })
-      const send = (method, params = {}) =>
+      const send = (method, params = {}, rpcTimeoutMs = 20000) =>
         new Promise((resolve, reject) => {
+          if (closedReason || ws.readyState !== WebSocket.OPEN) {
+            return reject(new Error(closedReason || `CDP WebSocket 未处于打开状态 (${method})`))
+          }
           const id = nextId++
-          pending.set(id, { resolve, reject })
+          const timer = setTimeout(() => {
+            pending.delete(id)
+            reject(new Error(`CDP RPC 超时 (${rpcTimeoutMs}ms): ${method}`))
+          }, rpcTimeoutMs)
+          pending.set(id, { method, timer, resolve, reject })
           ws.send(JSON.stringify({ id, method, params }))
         })
       return { ws, send }
     }
 
-    const browserClient = await makeRpc(wsUrl)
+    browserClient = await makeRpc(wsUrl)
     browserWs = browserClient.ws
-    const { targetId } = await browserClient.send('Target.createTarget', { url: homeUrl, width: 390, height: 844 })
+    const verInfo = await browserClient.send('Browser.getVersion', {}, 8000)
+    browserLabel = `${chromeBin} (${verInfo?.product ?? 'unknown'})`
+    console.log(`浏览器门禁环境：${browserLabel}`)
+
+    // 只传 { url }，不带 width/height（兼容 Linux 完整版 Chrome 无头模式在已有窗口中建页）
+    const { targetId } = await browserClient.send('Target.createTarget', { url: homeUrl })
     const hostPort = wsUrl.match(/^ws:\/\/([^/]+)\//)[1]
     const pageClient = await makeRpc(`ws://${hostPort}/devtools/page/${targetId}`)
     pageWs = pageClient.ws
@@ -638,7 +688,7 @@ export async function runProductionBrowserSmokeTest(distDir) {
         expression,
         awaitPromise: true,
         returnByValue: true,
-      })
+      }, 25000)
       if (res.exceptionDetails) {
         throw new Error(`页面脚本异常: ${res.exceptionDetails.text} ${res.exceptionDetails.exception?.description ?? ''}`)
       }
@@ -660,9 +710,14 @@ export async function runProductionBrowserSmokeTest(distDir) {
         tick();
       })`)
 
+    const resetToHome = async () => {
+      await pageClient.send('Page.navigate', { url: homeUrl })
+      await waitHomeHydrated()
+    }
+
     await waitHomeHydrated()
 
-    const runQueryInModal = async (query, shouldClickFirst = false) => {
+    const runQueryAndClick = async (query, expectedLandingTail) => {
       return await evalJs(`(async () => {
         const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
         if (!document.querySelector('.VPLocalSearchBox')) {
@@ -700,7 +755,6 @@ export async function runProductionBrowserSmokeTest(distDir) {
         setter.call(input, ${JSON.stringify(query)});
         input.dispatchEvent(new Event('input', { bubbles: true }));
 
-        // 等待首个结果出现
         await new Promise((res, rej) => {
           const t0 = Date.now();
           const waitRes = () => {
@@ -712,7 +766,6 @@ export async function runProductionBrowserSmokeTest(distDir) {
           waitRes();
         });
 
-        // 确保「显示详情」处于打开状态并等待摘要 DOM 渲染完成
         const toggleBtn = document.querySelector('.VPLocalSearchBox button.toggle-layout-button');
         if (toggleBtn && !toggleBtn.classList.contains('detailed-list')) {
           toggleBtn.click();
@@ -733,210 +786,300 @@ export async function runProductionBrowserSmokeTest(distDir) {
         const titleText = (first.querySelector('.titles')?.textContent || '').replace(/\\s+/g, ' ').trim();
         const excerptFull = (first.querySelector('.excerpt')?.textContent || '').replace(/\\s+/g, ' ').trim();
 
-        let landedUrl = '';
-        if (${shouldClickFirst}) {
-          first.click();
-          await new Promise((r) => setTimeout(r, 450));
-          landedUrl = decodeURIComponent(window.location.pathname + window.location.hash);
-        }
-        return { href, titleText, excerptFull, landedUrl };
+        const targetTail = ${JSON.stringify(expectedLandingTail)};
+        const expectHash = targetTail.includes('#') ? targetTail.split('#')[1] : '';
+        const expectMatchPossible = href.endsWith(targetTail);
+        first.click();
+        await new Promise((res) => {
+          const t0 = Date.now();
+          const waitNav = () => {
+            const cur = decodeURIComponent(window.location.pathname + window.location.hash);
+            const modalClosed = !document.querySelector('.VPLocalSearchBox');
+            const targetElReady = !expectHash || Boolean(document.getElementById(expectHash));
+            if (modalClosed && cur.endsWith(targetTail) && targetElReady) return res();
+            if (!expectMatchPossible && modalClosed && cur === href) return res();
+            if (Date.now() - t0 > 5000) return res();
+            setTimeout(waitNav, 30);
+          };
+          waitNav();
+        });
+        const landedUrl = decodeURIComponent(window.location.pathname + window.location.hash);
+        const targetExists = !expectHash || Boolean(document.getElementById(expectHash));
+        return { href, titleText, excerptFull, landedUrl, targetExists };
       })()`)
     }
 
-    // 1. R06 就医信号：链接、摘要与点击落点
-    const r06 = await runQueryInModal('手指发麻该去医院的信号', true)
-    if (!r06.href.endsWith('/问题/R06_手指发麻#该去医院的信号') || !r06.landedUrl.endsWith('/问题/R06_手指发麻#该去医院的信号') || !r06.excerptFull) {
-      errs.push(`[ERR_BROWSER_COMPONENT] 浏览器实测 R06 就医小节直达失效：href=${r06.href}, landed=${r06.landedUrl}, excerptLen=${r06.excerptFull.length}`)
+    // 1. R06 就医信号：链接、摘要与实际点击后 URL hash + 目标元素
+    const r06 = await runQueryAndClick('手指发麻该去医院的信号', '/问题/R06_手指发麻#该去医院的信号')
+    if (!r06.href.endsWith('/问题/R06_手指发麻#该去医院的信号') || !r06.landedUrl.endsWith('/问题/R06_手指发麻#该去医院的信号') || !r06.targetExists || !r06.excerptFull) {
+      errs.push(`[ERR_BROWSER_COMPONENT] 浏览器实测 R06 就医小节直达失效：href=${r06.href}, landed=${r06.landedUrl}, target=${r06.targetExists}, excerptLen=${r06.excerptFull.length}`)
     }
 
-    // 回到首页继续测 R14 自查、R14 练法、R14 周期摘要边界、股二头肌在哪里
-    await pageClient.send('Page.navigate', { url: homeUrl })
-    await waitHomeHydrated()
-
-    // 2. R14 自查
-    const r14Check = await runQueryInModal('跑步后膝盖外侧疼怎么查', false)
-    if (!r14Check.href.endsWith('/问题/R14_跑步后膝盖外侧疼#自己怎么查') || !r14Check.excerptFull.includes('Noble')) {
-      errs.push(`[ERR_BROWSER_COMPONENT] 浏览器实测 R14 自查直达或摘要异常：href=${r14Check.href}`)
+    // 2. R14 自查（实际点击并等待目标 hash）
+    await resetToHome()
+    const r14Check = await runQueryAndClick('跑步后膝盖外侧疼怎么查', '/问题/R14_跑步后膝盖外侧疼#自己怎么查')
+    if (!r14Check.href.endsWith('/问题/R14_跑步后膝盖外侧疼#自己怎么查') || !r14Check.landedUrl.endsWith('/问题/R14_跑步后膝盖外侧疼#自己怎么查') || !r14Check.targetExists || !r14Check.excerptFull.includes('Noble')) {
+      errs.push(`[ERR_BROWSER_COMPONENT] 浏览器实测 R14 自查直达或摘要异常：href=${r14Check.href}, landed=${r14Check.landedUrl}`)
     }
 
-    // 3. R14 练法（验证「怎么练」直达 #练法 且保留两个三级子栏目摘要）
-    const r14Train = await runQueryInModal('跑步后膝盖外侧疼怎么练', false)
-    if (!r14Train.href.endsWith('/问题/R14_跑步后膝盖外侧疼#练法') || !r14Train.excerptFull.includes('研究怎么说') || !r14Train.excerptFull.includes('我们的做法')) {
-      errs.push(`[ERR_BROWSER_TRAIN] 浏览器实测 R14 怎么练直达或三级子栏目摘要缺失：href=${r14Train.href}, excerptLen=${r14Train.excerptFull.length}`)
+    // 3. R14 练法（实际点击并验证「怎么练」直达 #练法 且保留两个三级子栏目摘要）
+    await resetToHome()
+    const r14Train = await runQueryAndClick('跑步后膝盖外侧疼怎么练', '/问题/R14_跑步后膝盖外侧疼#练法')
+    if (!r14Train.href.endsWith('/问题/R14_跑步后膝盖外侧疼#练法') || !r14Train.landedUrl.endsWith('/问题/R14_跑步后膝盖外侧疼#练法') || !r14Train.targetExists || !r14Train.excerptFull.includes('研究怎么说') || !r14Train.excerptFull.includes('我们的做法')) {
+      errs.push(`[ERR_BROWSER_TRAIN] 浏览器实测 R14 怎么练直达或三级子栏目摘要缺失：href=${r14Train.href}, landed=${r14Train.landedUrl}, excerptLen=${r14Train.excerptFull.length}`)
     }
 
-    // 4. R14 多久能看到变化（验证摘要严格截断，不越界包含「该去医院的信号」与「出处」）
-    const r14Dur = await runQueryInModal('跑步后膝盖外侧疼多久能看到变化', false)
+    // 4. R14 多久能看到变化（实际点击并验证摘要严格截断，不越界包含「该去医院的信号」与「出处」）
+    await resetToHome()
+    const r14Dur = await runQueryAndClick('跑步后膝盖外侧疼多久能看到变化', '/问题/R14_跑步后膝盖外侧疼#多久能看到变化')
     if (
       !r14Dur.href.endsWith('/问题/R14_跑步后膝盖外侧疼#多久能看到变化') ||
+      !r14Dur.landedUrl.endsWith('/问题/R14_跑步后膝盖外侧疼#多久能看到变化') ||
+      !r14Dur.targetExists ||
       !r14Dur.excerptFull ||
       r14Dur.excerptFull.includes('该去医院的信号') ||
       r14Dur.excerptFull.includes('PMID')
     ) {
-      errs.push(`[ERR_BROWSER_EXCERPT_OVERFLOW] 浏览器实测 R14 多久能看到变化摘要越界或为空：href=${r14Dur.href}, len=${r14Dur.excerptFull.length}`)
+      errs.push(`[ERR_BROWSER_EXCERPT_OVERFLOW] 浏览器实测 R14 多久能看到变化直达或摘要越界：href=${r14Dur.href}, landed=${r14Dur.landedUrl}, len=${r14Dur.excerptFull.length}`)
     }
 
-    // 5. 股二头肌在哪里（验证不跳到 3-1 上臂前侧，且点击落点为 6-2#在哪里）
-    const bfWhere = await runQueryInModal('股二头肌在哪里', true)
+    // 5. 股二头肌在哪里（实际点击验证不跳到 3-1 上臂前侧，且落点为 6-2#在哪里）
+    await resetToHome()
+    const bfWhere = await runQueryAndClick('股二头肌在哪里', '/肌群/6-2_腘绳肌#在哪里')
     if (
       !bfWhere.href.endsWith('/肌群/6-2_腘绳肌#在哪里') ||
       !bfWhere.landedUrl.endsWith('/肌群/6-2_腘绳肌#在哪里') ||
+      !bfWhere.targetExists ||
       bfWhere.excerptFull.startsWith('上臂前面') ||
       !bfWhere.excerptFull.includes('腘绳肌')
     ) {
       errs.push(`[ERR_BROWSER_MUSCLE_SECTION] 浏览器实测「股二头肌在哪里」排序或摘要错误：href=${bfWhere.href}, landed=${bfWhere.landedUrl}, excerpt=${bfWhere.excerptFull.slice(0, 40)}`)
     }
+
+    // 6. 股二头肌怎么锻炼（验证共用栏目词表在前端生效，首条及点击均落到 6-2 腘绳肌，不跳到 3-1）
+    await resetToHome()
+    const bfExercise = await runQueryAndClick('股二头肌怎么锻炼', '/肌群/6-2_腘绳肌#在哪里')
+    if (!bfExercise.href.includes('/肌群/6-2_腘绳肌') || !bfExercise.landedUrl.includes('/肌群/6-2_腘绳肌')) {
+      errs.push(`[ERR_BROWSER_MUSCLE_SECTION] 浏览器实测「股二头肌怎么锻炼」首条错误：href=${bfExercise.href}, landed=${bfExercise.landedUrl}`)
+    }
   } finally {
+    if (browserClient && proc.exitCode === null) {
+      try { await browserClient.send('Browser.close', {}, 3000) } catch {}
+    }
     try { pageWs?.close() } catch {}
     try { browserWs?.close() } catch {}
     if (proc.exitCode === null) {
       await new Promise((resolve) => {
-        const killTimer = setTimeout(() => {
-          try { proc.kill('SIGKILL') } catch {}
+        const termTimer = setTimeout(() => {
+          if (proc.exitCode === null) {
+            try { proc.kill('SIGTERM') } catch {}
+          }
+        }, 2000)
+        const giveUpTimer = setTimeout(() => {
+          clearTimeout(termTimer)
           resolve()
-        }, 1500)
+        }, 5000)
         proc.once('exit', () => {
-          clearTimeout(killTimer)
+          clearTimeout(termTimer)
+          clearTimeout(giveUpTimer)
           resolve()
         })
-        try { proc.kill('SIGTERM') } catch { resolve() }
       })
     }
     server.close()
     try { fs.rmSync(userDataDir, { recursive: true, force: true }) } catch {}
   }
 
-  return errs
+  return { errs, browserLabel }
 }
 
-async function runSingleFaultSimulation(faultName, { jsonStr, rawChunkBytes, expectedEntries, miniSearchConfig }) {
-  const EXPECTED_CODES = {
-    'empty-index': '[ERR_ENTRY_COUNT]',
-    'broken-separator': '[ERR_EMPTY_ALIAS]',
-    'missing-subsection-class': '[ERR_SUBSECTION_MISSING]',
-    'sitemap-dup-and-commented-noindex': '[ERR_SITEMAP_DUP]',
-    'broken-component-alias': '[ERR_BROWSER_COMPONENT]',
-    'upstream-sha-drift': '[ERR_UPSTREAM_DRIFT]',
-  }
-  const reqCode = EXPECTED_CODES[faultName]
-  if (!reqCode) {
-    console.error(`未知故障反例名称：${faultName}`)
-    process.exit(2)
+// 故障模拟三种明确结果与退出码（漏检与异常均非 0、且与命中的退出码严格区分）：
+// - 命中（HIT）：退出码 1（门禁按预期拦截指定错误码）
+// - 漏检（MISS）：退出码 2（未拦截到预期错误码，不能算通过）
+// - 异常（ERROR）：退出码 3（未知反例名或构造/执行期抛出异常，不能算通过）
+const EXIT_FAULT_HIT = 1
+const EXIT_FAULT_MISS = 2
+const EXIT_FAULT_ERROR = 3
+
+const FAULT_EXPECTED_CODES = {
+  'empty-index': ['[ERR_ENTRY_COUNT]'],
+  'broken-separator': ['[ERR_EMPTY_ALIAS]'],
+  'missing-subsection-class': ['[ERR_SUBSECTION_MISSING]'],
+  'sitemap-dup-and-commented-noindex': ['[ERR_SITEMAP_DUP]', '[ERR_VIEWER_NOINDEX]'],
+  'broken-component-alias': ['[ERR_BROWSER_COMPONENT]'],
+  'upstream-sha-drift': ['[ERR_UPSTREAM_DRIFT]'],
+}
+
+async function evaluateFaultSimulation(faultName, { jsonStr, rawChunkBytes, expectedEntries, miniSearchConfig }) {
+  const reqCodes = FAULT_EXPECTED_CODES[faultName]
+  if (!reqCodes) {
+    return { outcome: 'ERROR', reqCodes: [], matched: [], errs: [], errorMsg: `未知故障反例名称：${faultName}` }
   }
 
-  let errs = []
-  if (faultName === 'empty-index') {
-    const emptyMs = new MiniSearch({
-      fields: ['exact', 'title', 'titles', 'alias', 'text'],
-      storeFields: ['title', 'titles', 'sections'],
-      ...(miniSearchConfig?.options ?? {}),
-    })
-    const emptyJson = JSON.stringify(emptyMs)
-    errs = validateIndexAndStaticOutputs({
-      jsonStr: emptyJson,
-      rawChunkBytes: Buffer.from(emptyJson),
-      expectedEntries,
-      miniSearchConfig,
-      distDir: DIST,
-      checkDistFiles: false,
-    }).errs
-  } else if (faultName === 'broken-separator') {
-    const brokenMs = new MiniSearch({
-      fields: ['exact', 'title', 'titles', 'alias', 'text'],
-      storeFields: ['title', 'titles', 'sections'],
-      ...(miniSearchConfig?.options ?? {}),
-    })
-    for (const [eid, info] of expectedEntries.entries()) {
-      const rawMd = fs.readFileSync(path.join(ROOT, info.file), 'utf-8')
-      brokenMs.add({
-        id: `${BASE}${info.relNoExt}#h1`,
-        title: info.title,
-        titles: [],
-        text: `SCM 胸鎖乳突筋 ${rawMd}`,
+  try {
+    let errs = []
+    if (faultName === 'empty-index') {
+      const emptyMs = new MiniSearch({
+        fields: ['exact', 'title', 'titles', 'alias', 'text'],
+        storeFields: ['title', 'titles', 'sections'],
+        ...(miniSearchConfig?.options ?? {}),
       })
-    }
-    const brokenJson = JSON.stringify(brokenMs)
-    errs = validateIndexAndStaticOutputs({
-      jsonStr: brokenJson,
-      rawChunkBytes: Buffer.from(brokenJson),
-      expectedEntries,
-      miniSearchConfig,
-      distDir: DIST,
-      checkDistFiles: false,
-    }).errs
-  } else if (faultName === 'missing-subsection-class') {
-    // 模拟从所有条目的提取小节中删掉整类「多久能看到变化」（46 处），但主索引 81 条与其他锚点都保留
-    const cloned = JSON.parse(jsonStr)
-    for (const sk of Object.keys(cloned.storedFields ?? {})) {
-      const secs = cloned.storedFields[sk].sections ?? []
-      cloned.storedFields[sk].sections = secs.filter((s) => s?.[0] !== '多久能看到变化')
-    }
-    const mutatedJson = JSON.stringify(cloned)
-    errs = validateIndexAndStaticOutputs({
-      jsonStr: mutatedJson,
-      rawChunkBytes: Buffer.from(mutatedJson),
-      expectedEntries,
-      miniSearchConfig,
-      distDir: DIST,
-      checkDistFiles: true,
-    }).errs
-  } else if (faultName === 'sitemap-dup-and-commented-noindex') {
-    // 模拟把 sitemap.xml 中最后一条 URL 改成与第一条重复（总条数仍为 85），并把 viewer-sample 的 noindex meta 换成同字 HTML 注释
-    const origSm = fs.readFileSync(path.join(DIST, 'sitemap.xml'), 'utf-8')
-    const locs = [...origSm.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1])
-    const mutatedSm = origSm.replace(`<loc>${locs[locs.length - 1]}</loc>`, `<loc>${locs[0]}</loc>`)
-    const origVs = fs.readFileSync(path.join(DIST, 'viewer-sample/index.html'), 'utf-8')
-    const mutatedVs = origVs.replace('<meta name="robots" content="noindex">', '<!-- <meta name="robots" content="noindex"> -->')
-    errs = validateIndexAndStaticOutputs({
-      jsonStr,
-      rawChunkBytes,
-      expectedEntries,
-      miniSearchConfig,
-      distDir: DIST,
-      sitemapXmlContent: mutatedSm,
-      viewerSampleHtmlContent: mutatedVs,
-      checkDistFiles: false,
-    }).errs
-    if (!errs.some((e) => e.includes('[ERR_VIEWER_NOINDEX]'))) {
-      console.error('反例校验失败：注释掉的 noindex 未被 [ERR_VIEWER_NOINDEX] 捕获！')
-      process.exit(0)
-    }
-  } else if (faultName === 'broken-component-alias') {
-    // 在临时副本目录中禁用已构建搜索框 chunk 的 .sections 小节切换分支（等价于 alias 失效回退到无小节切换的上游 VPLocalSearchBox.vue），运行真实浏览器冒烟测试
-    const tmpDist = fs.mkdtempSync(path.join(ROOT, '.vitepress/.tmp-dist-fault-'))
-    fs.cpSync(DIST, tmpDist, { recursive: true })
-    try {
-      const chunksDir = path.join(tmpDist, 'assets/chunks')
-      let patched = 0
-      for (const f of fs.readdirSync(chunksDir)) {
-        if (f.includes('LocalSearchBox')) {
-          const p = path.join(chunksDir, f)
-          const code = fs.readFileSync(p, 'utf-8')
-          const degraded = code.replace(/\.sections\b/g, '.__disabled_sections')
-          if (degraded !== code) {
-            fs.writeFileSync(p, degraded)
-            patched++
+      const emptyJson = JSON.stringify(emptyMs)
+      errs = validateIndexAndStaticOutputs({
+        jsonStr: emptyJson,
+        rawChunkBytes: Buffer.from(emptyJson),
+        expectedEntries,
+        miniSearchConfig,
+        distDir: DIST,
+        checkDistFiles: false,
+      }).errs
+    } else if (faultName === 'broken-separator') {
+      const brokenMs = new MiniSearch({
+        fields: ['exact', 'title', 'titles', 'alias', 'text'],
+        storeFields: ['title', 'titles', 'sections'],
+        ...(miniSearchConfig?.options ?? {}),
+      })
+      for (const [, info] of expectedEntries.entries()) {
+        const rawMd = fs.readFileSync(path.join(ROOT, info.file), 'utf-8')
+        brokenMs.add({
+          id: `${BASE}${info.relNoExt}#h1`,
+          title: info.title,
+          titles: [],
+          text: `SCM 胸鎖乳突筋 ${rawMd}`,
+        })
+      }
+      const brokenJson = JSON.stringify(brokenMs)
+      errs = validateIndexAndStaticOutputs({
+        jsonStr: brokenJson,
+        rawChunkBytes: Buffer.from(brokenJson),
+        expectedEntries,
+        miniSearchConfig,
+        distDir: DIST,
+        checkDistFiles: false,
+      }).errs
+    } else if (faultName === 'missing-subsection-class') {
+      const cloned = JSON.parse(jsonStr)
+      for (const sk of Object.keys(cloned.storedFields ?? {})) {
+        const secs = cloned.storedFields[sk].sections ?? []
+        cloned.storedFields[sk].sections = secs.filter((s) => s?.[0] !== '多久能看到变化')
+      }
+      const mutatedJson = JSON.stringify(cloned)
+      errs = validateIndexAndStaticOutputs({
+        jsonStr: mutatedJson,
+        rawChunkBytes: Buffer.from(mutatedJson),
+        expectedEntries,
+        miniSearchConfig,
+        distDir: DIST,
+        checkDistFiles: true,
+      }).errs
+    } else if (faultName === 'sitemap-dup-and-commented-noindex') {
+      const origSm = fs.readFileSync(path.join(DIST, 'sitemap.xml'), 'utf-8')
+      const locs = [...origSm.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1])
+      const mutatedSm = origSm.replace(`<loc>${locs[locs.length - 1]}</loc>`, `<loc>${locs[0]}</loc>`)
+      const origVs = fs.readFileSync(path.join(DIST, 'viewer-sample/index.html'), 'utf-8')
+      // 同时验证：换成同字 HTML 注释 + 伪属性 data-name/data-content 均不能通过真实 noindex 检查
+      const mutatedVs = origVs.replace(
+        '<meta name="robots" content="noindex">',
+        '<!-- <meta name="robots" content="noindex"> --><meta data-name="robots" data-content="noindex">',
+      )
+      errs = validateIndexAndStaticOutputs({
+        jsonStr,
+        rawChunkBytes,
+        expectedEntries,
+        miniSearchConfig,
+        distDir: DIST,
+        sitemapXmlContent: mutatedSm,
+        viewerSampleHtmlContent: mutatedVs,
+        checkDistFiles: false,
+      }).errs
+    } else if (faultName === 'broken-component-alias') {
+      const tmpDist = fs.mkdtempSync(path.join(ROOT, '.vitepress/.tmp-dist-fault-'))
+      fs.cpSync(DIST, tmpDist, { recursive: true })
+      try {
+        const chunksDir = path.join(tmpDist, 'assets/chunks')
+        let patched = 0
+        for (const f of fs.readdirSync(chunksDir)) {
+          if (f.includes('LocalSearchBox')) {
+            const p = path.join(chunksDir, f)
+            const code = fs.readFileSync(p, 'utf-8')
+            const degraded = code.replace(/\.sections\b/g, '.__disabled_sections')
+            if (degraded !== code) {
+              fs.writeFileSync(p, degraded)
+              patched++
+            }
           }
         }
+        if (patched === 0) {
+          throw new Error('broken-component-alias 故障构造失败：未在 LocalSearchBox chunk 中替换到 .sections')
+        }
+        errs = (await runProductionBrowserSmokeTest(tmpDist)).errs
+      } finally {
+        fs.rmSync(tmpDist, { recursive: true, force: true })
       }
-      if (patched === 0) {
-        throw new Error('broken-component-alias 故障构造失败：未在 LocalSearchBox chunk 中替换到 .sections')
-      }
-      errs = await runProductionBrowserSmokeTest(tmpDist)
-    } finally {
-      fs.rmSync(tmpDist, { recursive: true, force: true })
+    } else if (faultName === 'upstream-sha-drift') {
+      errs = checkUpstreamSearchComponentBaseline({ expectedSha256: '0'.repeat(64) })
     }
-  } else if (faultName === 'upstream-sha-drift') {
-    errs = checkUpstreamSearchComponentBaseline({ expectedSha256: '0'.repeat(64) })
-  }
 
-  const matchedSpecific = errs.filter((e) => e.includes(reqCode))
-  if (matchedSpecific.length === 0) {
-    console.error(`反例「${faultName}」未命中预期错误码 ${reqCode}！实际错误：`, errs.slice(0, 5))
-    process.exit(0)
+    const missingCodes = reqCodes.filter((code) => !errs.some((e) => e.includes(code)))
+    if (missingCodes.length > 0) {
+      return {
+        outcome: 'MISS',
+        reqCodes,
+        matched: [],
+        errs,
+        errorMsg: `未命中预期错误码 ${missingCodes.join(', ')}`,
+      }
+    }
+    const matched = reqCodes.map((code) => errs.find((e) => e.includes(code)))
+    return { outcome: 'HIT', reqCodes, matched, errs, errorMsg: '' }
+  } catch (err) {
+    return {
+      outcome: 'ERROR',
+      reqCodes,
+      matched: [],
+      errs: [],
+      errorMsg: err instanceof Error ? err.message : String(err),
+    }
   }
-  console.error(`[预期拦截成功 · ${faultName}] 命中 ${reqCode}（共拦截 ${errs.length} 项）：${matchedSpecific[0]}`)
-  process.exit(1)
+}
+
+async function runSingleFaultSimulation(faultName, ctx) {
+  const res = await evaluateFaultSimulation(faultName, ctx)
+  if (res.outcome === 'HIT') {
+    console.error(
+      `[反例结果=命中] [预期拦截成功 · ${faultName}] 命中 ${res.reqCodes.join(' + ')}（共拦截 ${res.errs.length} 项）：${res.matched[0]}`,
+    )
+    process.exit(EXIT_FAULT_HIT)
+  }
+  if (res.outcome === 'MISS') {
+    console.error(
+      `[反例结果=漏检] 反例「${faultName}」${res.errorMsg}；实际捕获：${JSON.stringify(res.errs.slice(0, 5))}`,
+    )
+    process.exit(EXIT_FAULT_MISS)
+  }
+  console.error(`[反例结果=异常] 反例「${faultName}」执行异常：${res.errorMsg}`)
+  process.exit(EXIT_FAULT_ERROR)
+}
+
+async function runAllFaultVerifications(ctx) {
+  let allHit = true
+  for (const faultName of Object.keys(FAULT_EXPECTED_CODES)) {
+    const res = await evaluateFaultSimulation(faultName, ctx)
+    if (res.outcome === 'HIT') {
+      console.log(`[反例结果=命中] ${faultName} -> ${res.reqCodes.join(' + ')}（共 ${res.errs.length} 项）`)
+    } else if (res.outcome === 'MISS') {
+      allHit = false
+      console.error(`[反例结果=漏检] ${faultName} -> ${res.errorMsg}`)
+    } else {
+      allHit = false
+      console.error(`[反例结果=异常] ${faultName} -> ${res.errorMsg}`)
+    }
+  }
+  if (!allHit) {
+    console.error('故障反例批量自检未通过：存在漏检或异常项')
+    process.exit(1)
+  }
+  console.log(`✓ 全部 ${Object.keys(FAULT_EXPECTED_CODES).length} 项故障反例均精确命中预期错误码（零漏检、零异常）`)
 }
 
 async function main() {
@@ -963,6 +1106,10 @@ async function main() {
     await runSingleFaultSimulation(faultArg, { jsonStr, rawChunkBytes, expectedEntries, miniSearchConfig })
     return
   }
+  if (process.argv.includes('--verify-faults')) {
+    await runAllFaultVerifications({ jsonStr, rawChunkBytes, expectedEntries, miniSearchConfig })
+    return
+  }
 
   const staticRes = validateIndexAndStaticOutputs({
     jsonStr,
@@ -973,16 +1120,18 @@ async function main() {
     checkDistFiles: true,
   })
 
-  const browserErrs = process.argv.includes('--skip-browser') ? [] : await runProductionBrowserSmokeTest(DIST)
-  const allErrs = [...baselineErrs, ...staticRes.errs, ...browserErrs]
+  const skipBrowser = process.argv.includes('--skip-browser')
+  const browserRes = skipBrowser ? { errs: [], browserLabel: '' } : await runProductionBrowserSmokeTest(DIST)
+  const allErrs = [...baselineErrs, ...staticRes.errs, ...browserRes.errs]
 
   if (allErrs.length > 0) {
     console.error(`搜索索引与站点门禁未通过（共 ${allErrs.length} 项）：\n- ` + allErrs.join('\n- '))
     process.exit(1)
   }
 
+  const browserSummary = skipBrowser ? '已跳过浏览器实测（--skip-browser）' : `浏览器实测通过`
   console.log(
-    `✓ 搜索索引与浏览器门禁通过：${staticRes.stats.entries} 篇主索引，去重后 ${staticRes.stats.uniquePageAnchorPairs} 个页面+锚点组合（检查 ${staticRes.stats.totalAnchorChecks} 次：默认落点 ${staticRes.stats.primaryAnchorChecks} + 二三级小节 ${staticRes.stats.subAnchorChecks}），46×7 栏目直达 ${JSON.stringify(staticRes.stats.suffixReport)}，gzip-9 ${(staticRes.stats.gzip9Bytes / 1024).toFixed(1)} KiB（${staticRes.stats.gzip9Bytes} B < ${MAX_GZIP9_BYTES} B），浏览器实测通过`,
+    `✓ 搜索索引与站点门禁通过：${staticRes.stats.entries} 篇主索引，去重后 ${staticRes.stats.uniquePageAnchorPairs} 个页面+锚点组合（检查 ${staticRes.stats.totalAnchorChecks} 次：默认落点 ${staticRes.stats.primaryAnchorChecks} + 二三级小节 ${staticRes.stats.subAnchorChecks}），46×7 栏目直达 ${JSON.stringify(staticRes.stats.suffixReport)}，gzip-9 ${(staticRes.stats.gzip9Bytes / 1024).toFixed(1)} KiB（${staticRes.stats.gzip9Bytes} B < ${MAX_GZIP9_BYTES} B），${browserSummary}`,
   )
 }
 
