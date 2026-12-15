@@ -4,7 +4,7 @@
 // 2. 校验 81 条主记录、各字段词长、storedFields.titles 数组类型与 gzip-9 体积预算；
 // 3. 逐页从成品 HTML 独立解析 H1/H2/H3，与索引小节双向比对（拦截整类小节丢失、重复或标题层级错位）；
 // 4. 复用生产环境的 theme/search-section.mjs，按词项核对 SCM 等命中字段、完整肌名+栏目词及 46 篇×7 类栏目后缀；
-// 5. 双向比对 sitemap.xml 的 85 个规范 URL 集合（拦截重复或漏页），解析真实 <meta name="robots" content="noindex"> 元素（拦截换成 HTML 注释），确认无子路径 robots.txt 且全站 HTML 零「脚腕」；
+// 5. 双向比对 sitemap.xml 的 85 个规范 URL 集合（拦截重复或漏页），每页 canonical 与 sitemap 地址相同，解析真实 <meta name="robots" content="noindex"> 元素（拦截换成 HTML 注释），子路径构建无 robots.txt、根路径构建有，跳转构建每页带跳转，全站 HTML 零「脚腕」；
 // 6. 用零外部依赖的 Node 原生 WebSocket + CDP 驱动无头 Chromium 打开真实构建预览页，实测 R06 就医、R14 自查/练法/周期摘要边界与「股二头肌在哪里」的首条链接、摘要内容及点击落点（拦截组件 alias 替换失效）。
 
 import { spawn } from 'node:child_process'
@@ -18,12 +18,14 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { resolveConfig } from 'vitepress'
 import { resolveResultSection } from './theme/search-section.mjs'
+import { SITE_BASE, CANONICAL_ROOT, REDIRECT_ROOT, ICP_NUMBER, GONGAN_NUMBER, canonicalUrl } from './site-env.mjs'
+import { htmlFileToRel, REDIRECT_MARK } from './deploy.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
 const DIST = path.join(__dirname, 'dist')
-const BASE = '/body-asymmetry-guide/'
-const SITE_ORIGIN = 'https://ccyet.github.io'
+// 站点路径和网址跟构建用同一组环境变量（见 site-env.mjs）
+const BASE = SITE_BASE
 const MAX_GZIP9_BYTES = 363049
 const EXPECTED_VP_VERSION = '1.6.4'
 const EXPECTED_UPSTREAM_SHA256 = 'c283e098ce625c7e3543cabad9ea97c5f1659b2817f07d90ad87940dddbbf522'
@@ -121,11 +123,19 @@ export function hasRealRobotsNoindexMeta(fullHtml) {
   return false
 }
 
+function walkHtmlFiles(dir, out = []) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name)
+    if (ent.isDirectory()) walkHtmlFiles(full, out)
+    else if (ent.name.endsWith('.html')) out.push(full)
+  }
+  return out
+}
+
 export function buildExpectedSitemapSet(expectedEntries) {
-  const encodePath = (rel) =>
-    `${SITE_ORIGIN}${BASE}${rel.split('/').map(encodeURIComponent).join('/')}`
+  const encodePath = (rel) => canonicalUrl(rel)
   const urls = new Set([
-    `${SITE_ORIGIN}${BASE}`,
+    CANONICAL_ROOT,
     encodePath('阅读说明'),
     encodePath('隐私说明'),
     encodePath('索引_按问题'),
@@ -243,7 +253,8 @@ export function validateIndexAndStaticOutputs({
     }
 
     if (checkDistFiles) {
-      const [relUrl, primaryFrag] = decodeURIComponent(docUrl).replace(/^\/body-asymmetry-guide\//, '').split('#')
+      const decodedDocUrl = decodeURIComponent(docUrl)
+      const [relUrl, primaryFrag] = (decodedDocUrl.startsWith(BASE) ? decodedDocUrl.slice(BASE.length) : decodedDocUrl).split('#')
       const htmlPath = path.join(distDir, (relUrl || 'index') + '.html')
       const html = htmlOverrideByRel?.get(relUrl) ?? (fs.existsSync(htmlPath) ? fs.readFileSync(htmlPath, 'utf-8') : '')
       if (!html) {
@@ -440,8 +451,75 @@ export function validateIndexAndStaticOutputs({
       }
     }
 
-    if (checkDistFiles && fs.existsSync(path.join(distDir, 'robots.txt'))) {
+    // robots.txt 只在网站放在域名根上时有效：子路径（GitHub Pages）和跳转构建不放，自有域名构建必须放并指向 sitemap
+    const robotsPath = path.join(distDir, 'robots.txt')
+    if (checkDistFiles && (BASE !== '/' || REDIRECT_ROOT) && fs.existsSync(robotsPath)) {
       errs.push('[ERR_ROBOTS_PRESENT] 项目子路径不应存在 dist/robots.txt')
+    }
+    if (checkDistFiles && BASE === '/' && !REDIRECT_ROOT) {
+      const robots = fs.existsSync(robotsPath) ? fs.readFileSync(robotsPath, 'utf-8') : ''
+      if (!robots.includes(`Sitemap: ${CANONICAL_ROOT}sitemap.xml`)) {
+        errs.push(`[ERR_ROBOTS_MISSING] 根路径构建缺少 robots.txt 或没有指向 ${CANONICAL_ROOT}sitemap.xml`)
+      }
+    }
+
+    // 每个收进 sitemap 的页面都要有且只有一个 canonical，指向它在 sitemap 里的地址；404 页不带
+    if (checkDistFiles) {
+      const smLocs = new Set([...smRaw.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1].trim()))
+      const canonicalOf = (html) => [...html.matchAll(/<link\s+rel="canonical"\s+href="([^"]*)"/gi)].map((m) => m[1])
+      let canonicalChecked = 0
+      for (const file of walkHtmlFiles(distDir)) {
+        const rel = htmlFileToRel(distDir, file)
+        const html = fs.readFileSync(file, 'utf-8')
+        const found = canonicalOf(html)
+        if (rel === null) {
+          if (found.length) errs.push(`[ERR_CANONICAL_404] 404 页不应带 canonical：${found.join(', ')}`)
+          continue
+        }
+        const expected = canonicalUrl(rel)
+        if (!smLocs.has(expected)) continue
+        canonicalChecked++
+        if (found.length !== 1 || found[0] !== expected) {
+          errs.push(`[ERR_CANONICAL] ${rel || '首页'} 的 canonical 应为唯一一个 ${expected}，实际：${found.join(', ') || '没有'}`)
+        }
+      }
+      if (canonicalChecked !== smLocs.size) {
+        errs.push(`[ERR_CANONICAL_COVERAGE] sitemap 有 ${smLocs.size} 个地址，只对上 ${canonicalChecked} 个页面`)
+      }
+    }
+
+    // 备案号：没设环境变量时任何页面都不能出现；设了以后每个 VitePress 页面底部都要有，ICP 号链到工信部
+    if (checkDistFiles) {
+      for (const file of walkHtmlFiles(distDir)) {
+        const html = fs.readFileSync(file, 'utf-8')
+        if (!html.includes('<div id="app"')) continue
+        const relFile = path.relative(distDir, file)
+        const hasBar = html.includes('class="site-beian')
+        if (!ICP_NUMBER && !GONGAN_NUMBER) {
+          if (hasBar) errs.push(`[ERR_BEIAN_LEAK] 没设备案号却输出了备案栏：${relFile}`)
+          continue
+        }
+        if (!hasBar) errs.push(`[ERR_BEIAN_MISSING] 设了备案号但页面底部没有：${relFile}`)
+        if (ICP_NUMBER && !/<a [^>]*href="https:\/\/beian\.miit\.gov\.cn\/"[^>]*>[^<]*ICP/.test(html)) {
+          errs.push(`[ERR_BEIAN_ICP_LINK] ICP 备案号没有链到 https://beian.miit.gov.cn/：${relFile}`)
+        }
+        for (const num of [ICP_NUMBER, GONGAN_NUMBER].filter(Boolean)) {
+          if (!html.includes(num)) errs.push(`[ERR_BEIAN_TEXT] 页面里没有「${num}」：${relFile}`)
+        }
+      }
+    }
+
+    // 跳转构建：每个 HTML 都要带跳转脚本、meta refresh 和 noindex
+    if (checkDistFiles && REDIRECT_ROOT) {
+      for (const file of walkHtmlFiles(distDir)) {
+        const html = fs.readFileSync(file, 'utf-8')
+        const relFile = path.relative(distDir, file)
+        if (!html.includes(REDIRECT_MARK)) errs.push(`[ERR_REDIRECT_SCRIPT] 跳转构建里 ${relFile} 没有跳转脚本`)
+        if (!html.includes(`<meta http-equiv="refresh" content="0; url=${REDIRECT_ROOT}`)) {
+          errs.push(`[ERR_REDIRECT_REFRESH] 跳转构建里 ${relFile} 没有指向 ${REDIRECT_ROOT} 的 meta refresh`)
+        }
+        if (!hasRealRobotsNoindexMeta(html)) errs.push(`[ERR_REDIRECT_NOINDEX] 跳转构建里 ${relFile} 没有 noindex`)
+      }
     }
 
     const vsPath = path.join(distDir, 'viewer-sample/index.html')
@@ -1121,7 +1199,8 @@ async function main() {
     checkDistFiles: true,
   })
 
-  const skipBrowser = process.argv.includes('--skip-browser')
+  // 跳转构建的每一页都会立刻跳走，浏览器实测没有意义；跳转本身由 tools/check-redirect.mjs 验
+  const skipBrowser = process.argv.includes('--skip-browser') || Boolean(REDIRECT_ROOT)
   // 浏览器实测偶尔会因为 CI 机器慢而没跑成（浏览器启动超时、页面跳转瞬间取值失败），这类情况自动再跑一次；
   // 两次都不过才算失败。页面本身的断言不通过不属于这一类，第二次照样会报出来
   const smokeOnce = async () => {
@@ -1139,7 +1218,8 @@ async function main() {
     process.exit(1)
   }
 
-  const browserSummary = skipBrowser ? '已跳过浏览器实测（--skip-browser）' : `浏览器实测通过`
+  const browserSummary = !skipBrowser ? '浏览器实测通过'
+    : REDIRECT_ROOT ? `跳转构建（→ ${REDIRECT_ROOT}），已跳过浏览器实测` : '已跳过浏览器实测（--skip-browser）'
   console.log(
     `✓ 搜索索引与站点门禁通过：${staticRes.stats.entries} 篇主索引，去重后 ${staticRes.stats.uniquePageAnchorPairs} 个页面+锚点组合（检查 ${staticRes.stats.totalAnchorChecks} 次：默认落点 ${staticRes.stats.primaryAnchorChecks} + 二三级小节 ${staticRes.stats.subAnchorChecks}），46×7 栏目直达 ${JSON.stringify(staticRes.stats.suffixReport)}，gzip-9 ${(staticRes.stats.gzip9Bytes / 1024).toFixed(1)} KiB（${staticRes.stats.gzip9Bytes} B < ${MAX_GZIP9_BYTES} B），${browserSummary}`,
   )

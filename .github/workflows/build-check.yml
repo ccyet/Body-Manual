@@ -1,4 +1,4 @@
-# 构建、搜索门禁与首页人体地图验收（不上传制品、不部署 GitHub Pages）
+# 构建、搜索门禁与首页人体地图验收；再按自有域名（根路径）和旧地址跳转两种部署方式各构建一次（不上传制品、不部署 GitHub Pages）
 name: 构建与搜索门禁检查
 
 on:
@@ -27,3 +27,23 @@ jobs:
         env:
           FORCE_SWIFTSHADER: '1'
         run: node tools/check-body-map.mjs --report body-map-check.json
+      # 自有域名（Cloudflare Pages / EdgeOne Pages）那份构建：网站放在根路径，带备案号，模拟 Cloudflare 构建环境生成 _headers / _redirects
+      - name: 自有域名构建与门禁（SITE_BASE=/）
+        env:
+          SITE_BASE: /
+          SITE_URL: https://www.example.com
+          CF_PAGES: '1'
+          ICP_NUMBER: 京ICP备2026000000号-1
+          GONGAN_NUMBER: 京公网安备11010502000000号
+        run: |
+          npm run build
+          test -s .vitepress/dist/_headers
+          test -s .vitepress/dist/_redirects
+          test -s .vitepress/dist/robots.txt
+      # GitHub Pages 跳转构建：每个旧地址都要落到新网址的同一路径
+      - name: 旧地址跳转构建与验收（REDIRECT_TO）
+        env:
+          REDIRECT_TO: https://www.example.com
+        run: |
+          npm run build:static
+          node tools/check-redirect.mjs

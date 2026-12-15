@@ -7,7 +7,10 @@ import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
 
-export const BASE = '/body-asymmetry-guide/'
+import { SITE_BASE } from '../../.vitepress/site-env.mjs'
+
+// 站点路径前缀跟构建一致，由环境变量 SITE_BASE 决定（默认 /body-asymmetry-guide/）
+export const BASE = SITE_BASE
 
 export const MIME = {
   '.html': 'text/html; charset=utf-8',

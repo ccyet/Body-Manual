@@ -25,7 +25,19 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # 仓库变量 REDIRECT_TO（Settings → Secrets and variables → Actions → Variables）没设时为空，构建和以前一样；
+      # 设成新网址（如 https://www.example.com）后，这份构建的每个页面都跳到新网址的同一路径，并带 noindex
       - run: npm run build
+        env:
+          REDIRECT_TO: ${{ vars.REDIRECT_TO }}
+      - name: 安装无头浏览器（只在跳转构建时）
+        if: ${{ vars.REDIRECT_TO != '' }}
+        run: npx -y playwright@1.66.0 install --with-deps --only-shell chromium
+      - name: 旧地址跳转验收（只在跳转构建时）
+        if: ${{ vars.REDIRECT_TO != '' }}
+        env:
+          REDIRECT_TO: ${{ vars.REDIRECT_TO }}
+        run: node tools/check-redirect.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
