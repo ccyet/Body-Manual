@@ -2266,22 +2266,60 @@ async function main() {
         docH: document.documentElement.scrollHeight,
       };
     })()`)
-    const touchScrollAt = async (x, y) => {
+    // 两种注入触摸滑动的方式：合成滚动手势，和逐帧派发的真实触摸序列
+    const touchMethods = {
+      gesture: (x, y) => page.send('Input.synthesizeScrollGesture', { x, y, yDistance: -360, gestureSourceType: 'touch', speed: 900 }, 15000),
+      touchEvents: (x, y) => dispatchTouchSwipe(x, y, -360, 8, 12),
+    }
+    const touchScrollAt = async (method, x, y) => {
       await evalJs(`window.scrollTo(0, 0)`)
       await sleep(150)
-      await page.send('Input.synthesizeScrollGesture', { x, y, yDistance: -360, gestureSourceType: 'touch', speed: 900 }, 15000)
+      await touchMethods[method](x, y)
       await sleep(300)
       return evalJs(`Math.round(window.scrollY)`)
     }
     const canvasInfo = await probeTouchPoint('#figure-slot', 0.55)
-    const scrolledY = await touchScrollAt(canvasInfo.x, canvasInfo.y)
-    // 对照组：同样的手势落在标题文字上（不碰三维、touch-action 为 auto）
+    // 对照组：手势落在标题文字上（不碰三维、touch-action 链为空）。先找一种在这个浏览器环境里真能滚动页面的注入方式，
+    // 再用同一种方式在人体上滑。CI（Linux + 无界面 chrome-headless-shell）上两种注入在对照区也滚不动（run 49494115410：对照区 scrolledY 0，
+    // 页面高 1695），这时测的是环境而不是页面，改用下面和环境无关的页面检查。
     const controlInfo = await probeTouchPoint('.hero-copy', 0.5)
-    const controlScrolledY = await touchScrollAt(controlInfo.x, controlInfo.y)
-    regressionChecks.mobileVerticalScrollOverBody = { ...canvasInfo, scrolledY, control: { ...controlInfo, scrolledY: controlScrolledY } }
+    const controlTried = {}
+    let workingMethod = null
+    for (const m of Object.keys(touchMethods)) {
+      controlTried[m] = await touchScrollAt(m, controlInfo.x, controlInfo.y)
+      if (controlTried[m] >= 150) { workingMethod = m; break }
+    }
+    const scrolledY = workingMethod ? await touchScrollAt(workingMethod, canvasInfo.x, canvasInfo.y) : null
+    // 和环境无关的页面检查：落点就是画布，到根的 touch-action 链都允许竖向平移；
+    // 派发一组真实触摸事件，页面上没有任何监听器对 touchstart / touchmove 调 preventDefault（调了浏览器就不会滚动）
+    await evalJs(`(() => {
+      window.scrollTo(0, 0);
+      window.__touchProbe = { start: 0, move: 0, prevented: 0 };
+      const rec = (k) => (e) => { window.__touchProbe[k]++; if (e.defaultPrevented) window.__touchProbe.prevented++; };
+      window.__touchProbeStart = rec('start'); window.__touchProbeMove = rec('move');
+      window.addEventListener('touchstart', window.__touchProbeStart, { passive: true });
+      window.addEventListener('touchmove', window.__touchProbeMove, { passive: true });
+    })()`)
+    await dispatchTouchSwipe(canvasInfo.x, canvasInfo.y, -120, 8, 12)
+    await sleep(200)
+    const touchProbe = await evalJs(`(() => {
+      window.removeEventListener('touchstart', window.__touchProbeStart);
+      window.removeEventListener('touchmove', window.__touchProbeMove);
+      window.scrollTo(0, 0);
+      return window.__touchProbe;
+    })()`)
+    const chainAllowsPanY = canvasInfo.hit === 'gl-canvas' && canvasInfo.chain.length > 0 &&
+      canvasInfo.chain.every((c) => /:(auto|manipulation|pan-y|pan-y pinch-zoom|pinch-zoom pan-y)$/.test(c))
+    const pageAllowsScroll = canvasInfo.touchAction === 'pan-y' && chainAllowsPanY && touchProbe.start > 0 && touchProbe.move > 0 && touchProbe.prevented === 0
+    regressionChecks.mobileVerticalScrollOverBody = {
+      ...canvasInfo, scrolledY, workingMethod,
+      control: { ...controlInfo, tried: controlTried },
+      touchProbe, chainAllowsPanY,
+      verdict: workingMethod ? '实滑：人体上竖滑应滚动页面' : '环境不能注入触摸滚动（对照区也不动），按页面检查判定',
+    }
     console.log(`[MOBILE_SCROLL 诊断] ${JSON.stringify(regressionChecks.mobileVerticalScrollOverBody)}`)
     assertCond(
-      canvasInfo.touchAction === 'pan-y' && scrolledY >= 150,
+      pageAllowsScroll && (workingMethod ? scrolledY >= 150 : true),
       `[MOBILE_SCROLL] 手机在人体上竖滑没有滚动页面: ${JSON.stringify(regressionChecks.mobileVerticalScrollOverBody)}`,
       errs,
     )
@@ -2330,7 +2368,7 @@ async function main() {
         `  · 三维第一帧与静帧轮廓最大偏差：桌面 ${regressionChecks.posterAlign_desktop?.maxDelta}px / 手机 ${regressionChecks.posterAlign_mobile?.maxDelta}px / 窄窗口 ${regressionChecks.posterAlign_narrow?.maxDelta}px / 深色减少动态 ${regressionChecks.posterAlign_dark_reduced?.maxDelta}px`,
         `  · 预热后点困扰与拖动实测: 长任务 ${frameStats.longTasks.length} 次，平均帧间隔 ${frameStats.avgFrameMs} ms，P95 帧间隔 ${frameStats.p95FrameMs} ms；拖动阻尼同一时间戳最大 rAF 回调 ${regressionChecks.desktopDragRaf?.maxPerTimestamp} 次`,
         `  · ${saveDataLine}`,
-        `  · 减少动态效果、省流量停在静帧且零三维请求；站内换页离开再回来旧实例销毁；手机在人体上竖滑可滚动页面`,
+        `  · 减少动态效果、省流量停在静帧且零三维请求；站内换页离开再回来旧实例销毁；手机在人体上竖滑${regressionChecks.mobileVerticalScrollOverBody?.workingMethod ? '实滑可滚动页面' : '不被拦截（本环境注入不了触摸滚动，对照区也不动，按 touch-action 链和 preventDefault 判定）'}`,
         `  · 四种环境完整读者动线 + WebGL 丢失恢复 + 真实触摸慢滑把手 + 真实 Tab/Esc/IME 键盘无障碍 + 请求超时与错误重试全部通过`,
       ].join('\n'),
     )
