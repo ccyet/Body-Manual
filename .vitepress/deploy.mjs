@@ -26,9 +26,9 @@ export const CLOUDFLARE_HEADERS = [
 
 export const CLOUDFLARE_REDIRECTS = [
   '# 由 .vitepress/deploy.mjs 在 Cloudflare Pages 构建时生成',
-  '# 把 github.io 链接的域名换成新域名、路径里还带着 /body-asymmetry-guide/ 时，去掉这段前缀',
-  `${LEGACY_GITHUB_BASE}* /:splat 301`,
+  '# 把 github.io 链接的域名换成新域名、路径里还带着 /body-asymmetry-guide/ 时，去掉这段前缀（静态规则在前）',
   `${LEGACY_GITHUB_BASE.slice(0, -1)} / 301`,
+  `${LEGACY_GITHUB_BASE}* /:splat 301`,
   '',
 ].join('\n')
 

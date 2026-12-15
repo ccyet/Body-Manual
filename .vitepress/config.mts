@@ -597,13 +597,13 @@ export default defineConfig({
       })
     },
   },
-  // 每页标明规范地址：github.io、pages.dev 镜像和自有域名同时存在时，搜索引擎只认 CANONICAL_ROOT 下的这一个
-  transformHead({ pageData }) {
-    if (pageData.isNotFound || pageData.relativePath === '404.md') return
-    const rel = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
-    return [['link', { rel: 'canonical', href: canonicalUrl(rel) }]]
-  },
   transformPageData(pageData) {
+    // 每页标明规范地址：github.io、pages.dev 镜像和自有域名同时存在时，搜索引擎只认 CANONICAL_ROOT 下的这一个。
+    // 写进 frontmatter.head，站内点链接换页时 VitePress 会跟着换掉，不会停在上一页的地址
+    if (!pageData.isNotFound && pageData.relativePath !== '404.md') {
+      const rel = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
+      pageData.frontmatter.head = [...(pageData.frontmatter.head ?? []), ['link', { rel: 'canonical', href: canonicalUrl(rel) }]]
+    }
     const cls = { '索引_按问题.md': 'idx-page idx-problems', '索引_按部位.md': 'idx-page idx-muscles' }[pageData.relativePath]
     if (cls) pageData.frontmatter.pageClass = cls
     if (pageData.relativePath === '阅读说明.md') pageData.title = '阅读说明'
@@ -630,7 +630,8 @@ export default defineConfig({
       fs.writeFileSync(path.join(dir, `${e.id}.html`),
         `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>` +
         `<meta name="color-scheme" content="light dark"><style>body{background:#f7f5f0;color:#141414;font:16px system-ui;padding:24px}a{color:inherit}@media(prefers-color-scheme:dark){body{background:#121418;color:#e2e1dc}}</style>` +
-        `<script>location.replace(${JSON.stringify(target)})</script>` +
+        // 自有域名构建的短链带上查询参数和锚点（旧地址跳过来时可能带着）；GitHub Pages 默认构建保持原样
+        `<script>location.replace(${JSON.stringify(target)}${BASE === '/' ? '+location.search+location.hash' : ''})</script>` +
         `<meta http-equiv="refresh" content="0; url=${target}"><link rel="canonical" href="${canonicalUrl(e.link.slice(1))}">` +
         `<p>正在打开：<a href="${target}">${title}</a></p>`)
     }

@@ -4,7 +4,7 @@
 //   SITE_BASE      站点路径前缀。默认 /body-asymmetry-guide/；自有域名时设 /
 //   SITE_URL       站点网址，用于 sitemap、canonical、robots.txt、短链等所有绝对地址。
 //                  默认 https://ccyet.github.io/body-asymmetry-guide/。只写域名（https://www.example.com）时接上 SITE_BASE，这时 SITE_BASE 必须设
-//   REDIRECT_TO    设了以后，这份构建的每个页面都跳到这个网址下的同一路径（只给 GitHub Pages 那份构建用）
+//   REDIRECT_TO    新网站的域名（如 https://www.example.com）。设了以后，这份构建的每个页面都跳到新域名下的同一路径（只给 GitHub Pages 那份构建用）
 //   ICP_NUMBER     ICP 备案号，例：京ICP备2026000000号-1。不设不显示
 //   GONGAN_NUMBER  公安备案号，例：京公网安备11010502000000号。不设不显示
 
@@ -53,11 +53,26 @@ function resolveSiteRoot(raw, base) {
   return u.origin + p
 }
 
-function resolveRedirectRoot(raw) {
+// 跳转目标只认新域名的根路径；和旧站同源会在旧站里自己跳自己（404 页会不停往路径里加前缀）
+function resolveRedirectRoot(raw, siteRoot) {
   if (!raw) return ''
   const u = parseHttpsUrl('REDIRECT_TO', raw)
-  const p = u.pathname.endsWith('/') ? u.pathname : u.pathname + '/'
-  return u.origin + p
+  if (u.pathname !== '/' && u.pathname !== '') {
+    throw new Error(`REDIRECT_TO 只写新网站的域名，不要带路径：「${raw}」`)
+  }
+  if (u.origin === new URL(siteRoot).origin) {
+    throw new Error(`REDIRECT_TO（${u.origin}）和现在的站点同一个域名，会自己跳自己`)
+  }
+  return u.origin + '/'
+}
+
+// 备案号只会有汉字、字母、数字、连字符和空格；其他字符（尖括号、引号等）会进页面脚本，直接拒绝
+function checkFilingNumber(name, raw) {
+  if (!raw) return ''
+  if (raw.length > 40 || !/^[\u4e00-\u9fa5A-Za-z0-9\- ]+$/.test(raw)) {
+    throw new Error(`${name} 只能包含汉字、字母、数字、连字符和空格，最长 40 个字：「${raw}」`)
+  }
+  return raw
 }
 
 // 公安备案号里取出数字编码，用来拼查询链接；取不出就只显示文字
@@ -68,21 +83,17 @@ function gonganCode(num) {
 
 export const SITE_BASE = normalizeBase(env('SITE_BASE'))
 export const SITE_ROOT = resolveSiteRoot(env('SITE_URL'), SITE_BASE)
-export const REDIRECT_ROOT = resolveRedirectRoot(env('REDIRECT_TO'))
+export const REDIRECT_ROOT = resolveRedirectRoot(env('REDIRECT_TO'), SITE_ROOT)
 // 搜索引擎认的地址：跳转构建认新地址，其余认本站地址
 export const CANONICAL_ROOT = REDIRECT_ROOT || SITE_ROOT
-export const ICP_NUMBER = env('ICP_NUMBER')
-export const GONGAN_NUMBER = env('GONGAN_NUMBER')
+export const ICP_NUMBER = checkFilingNumber('ICP_NUMBER', env('ICP_NUMBER'))
+export const GONGAN_NUMBER = checkFilingNumber('GONGAN_NUMBER', env('GONGAN_NUMBER'))
 export const GONGAN_CODE = gonganCode(GONGAN_NUMBER)
 
 // Cloudflare Pages 构建时平台会设 CF_PAGES=1；那边只用根路径，漏设 SITE_BASE 时一开始就停下
 export const IS_CLOUDFLARE_PAGES = process.env.CF_PAGES === '1'
 if (IS_CLOUDFLARE_PAGES && SITE_BASE !== '/') {
   throw new Error('Cloudflare Pages 构建要设 SITE_BASE=/ 和 SITE_URL=https://www.<域名>（见 部署说明.md 第一步）')
-}
-
-if (REDIRECT_ROOT && REDIRECT_ROOT === SITE_ROOT) {
-  throw new Error(`REDIRECT_TO 和 SITE_URL 是同一个地址（${SITE_ROOT}），会自己跳自己`)
 }
 
 // 站内相对路径（不带开头斜杠，如「问题/P10_长短腿」）编码成网址路径

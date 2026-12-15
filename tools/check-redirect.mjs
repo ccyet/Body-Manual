@@ -2,10 +2,11 @@
 // 旧地址跳转验收：在设了 REDIRECT_TO 的构建上跑（GitHub Pages 那份跳转构建）。
 //
 //   REDIRECT_TO=https://www.example.com npm run build:static
-//   REDIRECT_TO=https://www.example.com node tools/check-redirect.mjs
+//   REDIRECT_TO=https://www.example.com node tools/check-redirect.mjs [--new-dist=<自有域名那份构建的目录>]
 //
 // 浏览器里拦下所有请求，不走网络：旧地址（SITE_URL，默认 github.io）按 GitHub Pages 的规则从 .vitepress/dist 取文件
 // （目录取 index.html、无后缀补 .html、找不到给 404.html），新地址只回一页空白占位，记下最终落到的网址。
+// 给了 --new-dist（SITE_BASE=/ 构建的产物）时，新地址上的短链页从那里取，连第二跳（短链 → 条目页）一起验。
 // 逐个核对：全部 HTML 页面（46 个问题、34 张肌群卡、延伸阅读、索引、说明页、短链、试验页）、首页 ?p= ?m= 和锚点、
 // 旧 body-map-preview、不存在的路径、带 .html 的旧链接，以及关掉脚本时 meta refresh 落到的地址。
 import fs from 'node:fs'
@@ -25,6 +26,26 @@ if (!REDIRECT_ROOT) {
 
 const OLD_ORIGIN = new URL(SITE_ROOT).origin
 const NEW_ORIGIN = new URL(REDIRECT_ROOT).origin
+const NEW_DIST = (() => {
+  const a = process.argv.find((x) => x.startsWith('--new-dist='))
+  return a ? path.resolve(a.slice('--new-dist='.length)) : ''
+})()
+if (NEW_DIST && !fs.existsSync(path.join(NEW_DIST, 'index.html'))) {
+  console.error(`--new-dist 目录里没有 index.html：${NEW_DIST}`)
+  process.exit(2)
+}
+const SHORT_RE = /^(?:p|m|b)\/[^/]+$/
+// 新站短链页：从 --new-dist 取文件，返回它跳去的条目页地址（取它的 canonical）
+function newShortFile(rel) {
+  if (!NEW_DIST || !SHORT_RE.test(rel)) return null
+  const f = path.join(NEW_DIST, rel + '.html')
+  return fs.existsSync(f) ? f : null
+}
+function shortTarget(rel) {
+  const f = newShortFile(rel)
+  if (!f) return null
+  return fs.readFileSync(f, 'utf-8').match(/<link rel="canonical" href="([^"]+)"/)?.[1] ?? null
+}
 
 function walkHtml(dir, out = []) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -55,7 +76,7 @@ for (const file of walkHtml(DIST)) {
   const rel = htmlFileToRel(DIST, file)
   if (rel === null) continue
   const p = encodeRelPath(rel)
-  cases.push({ name: rel || '首页', from: SITE_ROOT + p, expect: REDIRECT_ROOT + p })
+  cases.push({ name: rel || '首页', from: SITE_ROOT + p, expect: shortTarget(rel) ?? REDIRECT_ROOT + p })
 }
 // ② 首页查询参数和锚点、旧试验页、不存在的路径、带 .html 的旧链接
 const firstProblem = fs.readdirSync(path.join(DIST, '问题')).find((f) => f.endsWith('.html')).slice(0, -5)
@@ -68,9 +89,14 @@ const extra = [
   ['条目页带锚点', `${encodeRelPath('问题/' + firstProblem)}#${encodeURIComponent('该去医院的信号')}`, `${encodeRelPath('问题/' + firstProblem)}#${encodeURIComponent('该去医院的信号')}`],
   ['带 .html 的旧链接', `${encodeRelPath('问题/' + firstProblem)}.html`, `${encodeRelPath('问题/' + firstProblem)}.html`],
   ['不存在的路径（404 页）', 'no-such-page/x?y=1#z', 'no-such-page/x?y=1#z'],
-  ['短链带查询参数', 'p/P03?from=qr', 'p/P03?from=qr'],
 ]
 for (const [name, from, to] of extra) cases.push({ name, from: SITE_ROOT + from, expect: REDIRECT_ROOT + to })
+// 短链带查询参数和锚点：有 --new-dist 时验到条目页，参数和锚点都要还在
+cases.push({
+  name: '短链带查询参数和锚点',
+  from: SITE_ROOT + 'p/P03?from=qr#x',
+  expect: (shortTarget('p/P03') ?? REDIRECT_ROOT + 'p/P03') + '?from=qr#x',
+})
 
 const tempParent = resolveBrowserTempParentDir()
 const userDataDir = fs.mkdtempSync(path.join(tempParent, 'redirect-check-'))
@@ -85,7 +111,8 @@ try {
     try {
       const u = new URL(request.url)
       if (u.origin === NEW_ORIGIN) {
-        await page.send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }], body: STUB })
+        const sf = resourceType === 'Document' ? newShortFile(decodeURIComponent(u.pathname.slice(1))) : null
+        await page.send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }], body: sf ? b64(fs.readFileSync(sf)) : STUB })
       } else if (u.origin === OLD_ORIGIN && resourceType === 'Document') {
         const f = resolveOld(u.pathname)
         const file = f ?? path.join(DIST, '404.html')
@@ -105,15 +132,19 @@ try {
     await page.send('Emulation.setScriptExecutionDisabled', { value: !scripts })
     await page.send('Page.navigate', { url: 'about:blank' })
     await page.send('Page.navigate', { url: from })
+    // 到了新域名以后再等地址稳定 600ms：新站短链还会再跳一次
     const t0 = Date.now()
     let href = ''
+    let stableSince = 0
     while (Date.now() - t0 < 10000) {
       await sleep(60)
+      let cur = href
       try {
         const r = await page.send('Page.getNavigationHistory', {}, 5000)
-        href = r.entries[r.currentIndex]?.url ?? ''
+        cur = r.entries[r.currentIndex]?.url ?? ''
       } catch {}
-      if (href.startsWith(NEW_ORIGIN)) break
+      if (cur !== href) { href = cur; stableSince = Date.now() }
+      if (href.startsWith(NEW_ORIGIN) && Date.now() - stableSince > 600) break
     }
     if (href.startsWith(NEW_ORIGIN) && scripts) {
       // 占位页加载完后再读一次，带上锚点
@@ -131,7 +162,9 @@ try {
   const noJs = [
     ['关掉脚本：首页', SITE_ROOT + '?p=P03', REDIRECT_ROOT],
     ['关掉脚本：条目页', SITE_ROOT + encodeRelPath('问题/' + firstProblem), REDIRECT_ROOT + encodeRelPath('问题/' + firstProblem)],
-    ['关掉脚本：短链', SITE_ROOT + 'p/P03', REDIRECT_ROOT + 'p/P03'],
+    ['关掉脚本：短链', SITE_ROOT + 'p/P03', shortTarget('p/P03') ?? REDIRECT_ROOT + 'p/P03'],
+    // 关掉脚本时 404 页拿不到原路径，只能落到新站首页
+    ['关掉脚本：不存在的路径', SITE_ROOT + 'no-such-page/x', REDIRECT_ROOT],
   ]
   for (const [name, from, expect] of noJs) {
     const got = await landOn(from, { scripts: false })
@@ -144,8 +177,9 @@ try {
     console.error(`旧地址跳转验收未通过（${errs.length}/${total} 项）：\n- ` + errs.join('\n- '))
     process.exitCode = 1
   } else {
-    const pages = cases.length - extra.length
-    console.log(`✓ 旧地址跳转验收通过：${pages} 个页面 + ${extra.length} 个查询参数/锚点/旧路径用例 + ${noJs.length} 个关脚本用例，全部落到 ${REDIRECT_ROOT} 下的同一路径`)
+    const pages = cases.length - extra.length - 1
+    console.log(`✓ 旧地址跳转验收通过：${pages} 个页面 + ${extra.length + 1} 个查询参数/锚点/旧路径用例 + ${noJs.length} 个关脚本用例，全部落到 ${REDIRECT_ROOT} 下的对应地址` +
+      (NEW_DIST ? '（短链连第二跳一起验到条目页）' : '（只验第一跳）'))
   }
 } finally {
   if (ctx) await closeBrowser(ctx)

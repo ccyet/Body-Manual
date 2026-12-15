@@ -492,7 +492,8 @@ export function validateIndexAndStaticOutputs({
     if (checkDistFiles) {
       for (const file of walkHtmlFiles(distDir)) {
         const html = fs.readFileSync(file, 'utf-8')
-        if (!html.includes('<div id="app"')) continue
+        // 只查服务端渲染过的页面；404.html 是空壳（<div id="app"></div>），在浏览器里才渲染
+        if (!html.includes('<div id="app"') || html.includes('<div id="app"></div>')) continue
         const relFile = path.relative(distDir, file)
         const hasBar = html.includes('class="site-beian')
         if (!ICP_NUMBER && !GONGAN_NUMBER) {

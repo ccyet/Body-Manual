@@ -40,10 +40,11 @@ jobs:
           test -s .vitepress/dist/_headers
           test -s .vitepress/dist/_redirects
           test -s .vitepress/dist/robots.txt
-      # GitHub Pages 跳转构建：每个旧地址都要落到新网址的同一路径
+          cp -R .vitepress/dist "$RUNNER_TEMP/dist-root"
+      # GitHub Pages 跳转构建：每个旧地址都要落到新网址的对应地址；短链用上一步的根路径构建验到第二跳
       - name: 旧地址跳转构建与验收（REDIRECT_TO）
         env:
           REDIRECT_TO: https://www.example.com
         run: |
           npm run build:static
-          node tools/check-redirect.mjs
+          node tools/check-redirect.mjs --new-dist="$RUNNER_TEMP/dist-root"
