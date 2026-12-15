@@ -217,8 +217,6 @@
 .VPSidebarItem.is-active > .item .indicator { background-color: var(--coral) !important; }
 
 /* ───────── 首页 ───────── */
-.VPHome .VPHero .name { font-family: var(--font-display); font-weight: 400; font-size: clamp(40px, 8vw, 64px); line-height: 1.2; letter-spacing: 0.02em; }
-.VPHome .VPHero .tagline { font-size: 17px; line-height: 1.8; max-width: 30em; color: var(--vp-c-text-2); padding-top: 14px; }
 .home-search {
   display: flex; align-items: center; gap: 10px;
   width: min(100%, 30em); margin-top: 22px; padding: 13px 18px;
@@ -312,3 +310,35 @@
 @media (prefers-reduced-motion: reduce) {
   *, ::view-transition-old(root), ::view-transition-new(root) { animation: none !important; transition-property: color, background-color, border-color, opacity !important; transition-duration: 120ms !important; }
 }
+
+/* ───────── 条目页人体定位图：宽屏在右侧目录栏顶部随目录停住，窄屏在信息条下面 ───────── */
+.body-loc { margin: 0; }
+.body-loc-link {
+  display: flex; text-decoration: none; color: inherit;
+  border: 1px solid var(--vp-c-divider); border-radius: 14px; overflow: hidden;
+  background: #f2ece0; /* 和图里的舞台底色一致，图边看不出接缝 */
+  transition: border-color var(--dur-state) var(--ease-standard);
+}
+.dark .body-loc-link { background: #1b1e23; }
+.body-loc-link:hover { border-color: var(--coral); }
+.body-loc-pic { display: block; }
+.body-loc-pic img { display: block; height: 100%; width: auto; }
+.dark .body-loc .loc-light, html:not(.dark) .body-loc .loc-dark { display: none; }
+.body-loc-text { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.55; color: var(--vp-c-text-2); }
+.body-loc-go { color: var(--coral-ink); white-space: nowrap; }
+
+.body-loc--aside { margin-bottom: 22px; }
+.body-loc--aside .body-loc-link { flex-direction: column; }
+.body-loc--aside .body-loc-pic img { width: 100%; height: auto; }
+.body-loc--aside .body-loc-text { padding: 10px 14px 12px; border-top: 1px solid var(--vp-c-divider); }
+
+.body-loc--inline { margin: 14px 0 6px; }
+.body-loc--inline .body-loc-link { align-items: center; }
+.body-loc--inline .body-loc-pic { flex: 0 0 auto; height: clamp(220px, 34vh, 300px); }
+.body-loc--inline .body-loc-text { padding: 14px 20px; font-size: 14px; }
+@media (max-width: 639px) {
+  .body-loc--inline .body-loc-link { flex-direction: column; align-items: stretch; }
+  .body-loc--inline .body-loc-pic { height: min(32vh, 280px); display: flex; justify-content: center; }
+  .body-loc--inline .body-loc-text { padding: 10px 14px 12px; border-top: 1px solid var(--vp-c-divider); font-size: 13px; }
+}
+@media (min-width: 1280px) { .body-loc--inline { display: none; } }

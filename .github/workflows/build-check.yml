@@ -1,4 +1,4 @@
-# 仅构建与搜索门禁校验（不上传制品、不部署 GitHub Pages）
+# 构建、搜索门禁与首页人体地图验收（不上传制品、不部署 GitHub Pages）
 name: 构建与搜索门禁检查
 
 on:
@@ -19,3 +19,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # 首页人体地图：无头浏览器跑静帧、三维、降级、弱网、键盘与触摸动线。
+      # CI 没有 GPU，用 SwiftShader 软件渲染；浏览器显式安装 chrome-headless-shell。
+      - name: 安装无头浏览器
+        run: npx -y playwright@1.66.0 install --with-deps --only-shell chromium
+      - name: 首页人体地图验收
+        env:
+          FORCE_SWIFTSHADER: '1'
+        run: node tools/check-body-map.mjs --report body-map-check.json

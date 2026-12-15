@@ -428,6 +428,8 @@ export default defineConfig({
           find: /^.*\/VPLocalSearchBox\.vue$/,
           replacement: path.resolve(__dirname, 'theme/LocalSearchBox.vue'),
         },
+        // 人体地图用随仓库带的 three.js（r170，MIT），不走 npm 依赖；只在首页懒加载的分块里
+        { find: /^three$/, replacement: path.resolve(__dirname, 'theme/body-map/vendor/three.module.min.js') },
       ],
     },
   },
@@ -446,7 +448,8 @@ export default defineConfig({
         const i = state.tokens.findIndex((t) => t.type === 'heading_close' && t.tag === 'h1')
         if (i < 0) return
         const tok = new state.Token('html_block', '', 0)
-        tok.content = '<MetaBar />\n'
+        // 信息条下面接人体定位图（窄屏显示；宽屏的那份在右侧目录栏顶部）
+        tok.content = '<MetaBar />\n<BodyLocator place="inline" />\n'
         state.tokens.splice(i + 1, 0, tok)
       })
 
