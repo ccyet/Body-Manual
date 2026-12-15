@@ -978,7 +978,9 @@ async function main() {
       // Step D: 点单块（点 5-1 髂腰肌进入单看详情）
       await evalJs(`new Promise((resolve) => {
         document.querySelector('#ap-muscles button[data-mid="5-1"]').click();
-        setTimeout(resolve, ${env.reduced ? 80 : 560});
+        // 减少动态时点选会同步把相机跳到位，画面和引线标签在下一帧一起更新；
+        // measureFraming 按当前相机算肌肉、按 DOM 读标签，所以要等页面真画完这一帧再量（软件渲染一帧可达几百毫秒）
+        setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(resolve)), ${env.reduced ? 80 : 560});
       })`)
       const singleCheck = await evalJs(`(() => {
         const st = window.__bodyMap.getState();
