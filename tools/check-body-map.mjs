@@ -2248,16 +2248,38 @@ async function main() {
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: true })
     await gotoHome('', 'light')
     await waitBodyMapReady()
-    const canvasInfo = await evalJs(`(() => {
+    // 记下手指落点下面实际是哪个元素、它到根的 touch-action 链，方便在 CI 上分清页面问题和环境问题
+    const probeTouchPoint = (selector, fy) => evalJs(`(() => {
       window.scrollTo(0, 0);
-      const c = document.getElementById('gl-canvas');
-      const r = document.getElementById('figure-slot').getBoundingClientRect();
-      return { touchAction: getComputedStyle(c).touchAction, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height * 0.55) };
+      const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height * ${fy});
+      const hit = document.elementFromPoint(x, y);
+      const chain = [];
+      for (let n = hit; n && n !== document.documentElement; n = n.parentElement) {
+        const ta = getComputedStyle(n).touchAction;
+        if (ta !== 'auto') chain.push((n.id || String(n.className).split(' ')[0] || n.tagName) + ':' + ta);
+      }
+      return {
+        touchAction: getComputedStyle(document.getElementById('gl-canvas')).touchAction,
+        mode: document.getElementById('body-map').dataset.mode,
+        x, y, hit: hit ? (hit.id || String(hit.className).split(' ')[0] || hit.tagName) : null, chain,
+        docH: document.documentElement.scrollHeight,
+      };
     })()`)
-    await page.send('Input.synthesizeScrollGesture', { x: canvasInfo.x, y: canvasInfo.y, yDistance: -360, gestureSourceType: 'touch', speed: 900 }, 15000)
-    await sleep(300)
-    const scrolledY = await evalJs(`Math.round(window.scrollY)`)
-    regressionChecks.mobileVerticalScrollOverBody = { ...canvasInfo, scrolledY }
+    const touchScrollAt = async (x, y) => {
+      await evalJs(`window.scrollTo(0, 0)`)
+      await sleep(150)
+      await page.send('Input.synthesizeScrollGesture', { x, y, yDistance: -360, gestureSourceType: 'touch', speed: 900 }, 15000)
+      await sleep(300)
+      return evalJs(`Math.round(window.scrollY)`)
+    }
+    const canvasInfo = await probeTouchPoint('#figure-slot', 0.55)
+    const scrolledY = await touchScrollAt(canvasInfo.x, canvasInfo.y)
+    // 对照组：同样的手势落在标题文字上（不碰三维、touch-action 为 auto）
+    const controlInfo = await probeTouchPoint('.hero-copy', 0.5)
+    const controlScrolledY = await touchScrollAt(controlInfo.x, controlInfo.y)
+    regressionChecks.mobileVerticalScrollOverBody = { ...canvasInfo, scrolledY, control: { ...controlInfo, scrolledY: controlScrolledY } }
+    console.log(`[MOBILE_SCROLL 诊断] ${JSON.stringify(regressionChecks.mobileVerticalScrollOverBody)}`)
     assertCond(
       canvasInfo.touchAction === 'pan-y' && scrolledY >= 150,
       `[MOBILE_SCROLL] 手机在人体上竖滑没有滚动页面: ${JSON.stringify(regressionChecks.mobileVerticalScrollOverBody)}`,

@@ -428,6 +428,11 @@ export default defineConfig({
           find: /^.*\/VPLocalSearchBox\.vue$/,
           replacement: path.resolve(__dirname, 'theme/LocalSearchBox.vue'),
         },
+        // 本页目录高亮：原版卸载后仍有排队的 rAF / setTimeout 去改 marker.style，换成会取消回调的版本
+        {
+          find: /^.*\/VPDocAsideOutline\.vue$/,
+          replacement: path.resolve(__dirname, 'theme/DocAsideOutline.vue'),
+        },
         // 人体地图用随仓库带的 three.js（r170，MIT），不走 npm 依赖；只在首页懒加载的分块里
         { find: /^three$/, replacement: path.resolve(__dirname, 'theme/body-map/vendor/three.module.min.js') },
       ],
