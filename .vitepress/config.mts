@@ -4,10 +4,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import matter from 'gray-matter'
 import { TRAILING_SECTION_PHRASE_RE_SOURCE, TRAIN_INTENT_RE_SOURCE } from './theme/search-section.mjs'
+import {
+  SITE_BASE, CANONICAL_ROOT, REDIRECT_ROOT, ICP_NUMBER, GONGAN_NUMBER, GONGAN_CODE, canonicalUrl,
+} from './site-env.mjs'
+import { writeDeployFiles, injectRedirects } from './deploy.mjs'
 
 const ROOT = path.resolve(__dirname, '..')
 const REPO = 'https://github.com/ccyet/body-asymmetry-guide'
-const BASE = '/body-asymmetry-guide/'
+// 站点路径和网址由环境变量决定，不设时是 GitHub Pages 的 /body-asymmetry-guide/（见 site-env.mjs）
+const BASE = SITE_BASE
 
 // 构建前校验已安装 VitePress 版本与上游搜索框原组件 SHA-256，版本升级或上游变动时立即拦截并提示人工复核
 {
@@ -416,10 +421,10 @@ export default defineConfig({
   cleanUrls: true,
   // README 留给 GitHub，网站上作「阅读说明」；首页是单独的 index.md
   rewrites: { 'README.md': '阅读说明.md' },
-  srcExclude: ['**/node_modules/**', 'LICENSE', 'CONTRIBUTING.md', '.github/**'],
+  srcExclude: ['**/node_modules/**', 'LICENSE', 'CONTRIBUTING.md', '部署说明.md', '.github/**'],
   lastUpdated: false,
   sitemap: {
-    hostname: 'https://ccyet.github.io/body-asymmetry-guide/',
+    hostname: CANONICAL_ROOT,
     transformItems: (items) => items.filter((item) => !item.url.startsWith('viewer-sample/')),
   },
   vite: {
@@ -593,6 +598,12 @@ export default defineConfig({
     },
   },
   transformPageData(pageData) {
+    // 每页标明规范地址：github.io、pages.dev 镜像和自有域名同时存在时，搜索引擎只认 CANONICAL_ROOT 下的这一个。
+    // 写进 frontmatter.head，站内点链接换页时 VitePress 会跟着换掉，不会停在上一页的地址
+    if (!pageData.isNotFound && pageData.relativePath !== '404.md') {
+      const rel = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
+      pageData.frontmatter.head = [...(pageData.frontmatter.head ?? []), ['link', { rel: 'canonical', href: canonicalUrl(rel) }]]
+    }
     const cls = { '索引_按问题.md': 'idx-page idx-problems', '索引_按部位.md': 'idx-page idx-muscles' }[pageData.relativePath]
     if (cls) pageData.frontmatter.pageClass = cls
     if (pageData.relativePath === '阅读说明.md') pageData.title = '阅读说明'
@@ -619,10 +630,14 @@ export default defineConfig({
       fs.writeFileSync(path.join(dir, `${e.id}.html`),
         `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>` +
         `<meta name="color-scheme" content="light dark"><style>body{background:#f7f5f0;color:#141414;font:16px system-ui;padding:24px}a{color:inherit}@media(prefers-color-scheme:dark){body{background:#121418;color:#e2e1dc}}</style>` +
-        `<script>location.replace(${JSON.stringify(target)})</script>` +
-        `<meta http-equiv="refresh" content="0; url=${target}"><link rel="canonical" href="${target}">` +
+        // 自有域名构建的短链带上查询参数和锚点（旧地址跳过来时可能带着）；GitHub Pages 默认构建保持原样
+        `<script>location.replace(${JSON.stringify(target)}${BASE === '/' ? '+location.search+location.hash' : ''})</script>` +
+        `<meta http-equiv="refresh" content="0; url=${target}"><link rel="canonical" href="${canonicalUrl(e.link.slice(1))}">` +
         `<p>正在打开：<a href="${target}">${title}</a></p>`)
     }
+    // 按部署方式补文件（robots.txt、Cloudflare 的 _headers 和 _redirects），设了 REDIRECT_TO 时再给每个页面加跳转，见 deploy.mjs
+    writeDeployFiles(site.outDir)
+    if (REDIRECT_ROOT) injectRedirects(site.outDir)
   },
   themeConfig: {
     // @ts-ignore 自定义字段，主题组件读
@@ -631,6 +646,8 @@ export default defineConfig({
     hot: HOT.map((id) => ({ id, ...idmap[id] })),
     // @ts-ignore
     counts: { problems: problems.length, muscles: muscles.length, books: books.length },
+    // 备案号只在设了环境变量时写进站点数据，不设时站点数据和以前一样
+    ...(ICP_NUMBER || GONGAN_NUMBER ? { beian: { icp: ICP_NUMBER, gongan: GONGAN_NUMBER, gonganCode: GONGAN_CODE } } : {}),
     nav: [
       { text: '按问题查', link: '/索引_按问题' },
       { text: '按部位查', link: '/索引_按部位' },

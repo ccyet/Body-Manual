@@ -2,7 +2,7 @@
 /*
  * 基于 VitePress 1.6.4 默认主题组件 VPLocalSearchBox.vue 改写
  * Copyright (c) 2019-present, Yuxi (Evan) You — MIT License
- * 上游 MIT 许可全文随仓库保留在 public/VitePress-MIT-LICENSE.txt，随构建站点分发于 /body-asymmetry-guide/VitePress-MIT-LICENSE.txt。
+ * 上游 MIT 许可全文随仓库保留在 public/VitePress-MIT-LICENSE.txt，随构建站点分发于站点根路径下的 VitePress-MIT-LICENSE.txt。
  */
 import localSearchIndex from '@localSearchIndex'
 import {

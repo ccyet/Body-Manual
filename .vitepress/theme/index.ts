@@ -8,6 +8,7 @@ import DocNote from './DocNote.vue'
 import BodyMapHome from './body-map/BodyMapHome.vue'
 import HomeHot from './HomeHot.vue'
 import NotFound from './NotFound.vue'
+import SiteBeian from './SiteBeian.vue'
 import { onDocClick, pageEnter, revealHashTarget, warmSearch } from './interactions'
 import 'lxgw-wenkai-webfont/lxgwwenkai-regular.css'
 import './custom.css'
@@ -15,21 +16,25 @@ import './body-map/body-map.css'
 
 export default {
   extends: DefaultTheme,
-  Layout: () =>
-    h(DefaultTheme.Layout, null, {
+  Layout: () => {
+    const { theme } = useData()
+    return h(DefaultTheme.Layout, null, {
       'doc-footer-before': () => h(DocNote),
       'aside-top': () => h(BodyLocator, { place: 'aside' }),
       'home-hero-before': () => h(BodyMapHome),
       'home-features-after': () => h(HomeHot),
       'not-found': () => h(NotFound),
-    }),
+      // 备案号：设了 ICP_NUMBER / GONGAN_NUMBER 才渲染，所有页面底部都显示；不设时不输出任何东西
+      'layout-bottom': () => ((theme.value as any).beian ? h(SiteBeian) : null),
+    })
+  },
   enhanceApp({ app }) {
     app.component('MetaBar', MetaBar)
     app.component('BodyLocator', BodyLocator)
   },
   setup() {
     const route = useRoute()
-    const { isDark } = useData()
+    const { isDark, site } = useData()
 
     // 深浅色切换：整页交叉淡入，不是一下子翻过去；浏览器不支持或开了「减少动态效果」时直接切
     provide('toggle-appearance', async () => {
@@ -53,7 +58,7 @@ export default {
       document.addEventListener('focusin', warmOnIntent)
       window.addEventListener('hashchange', onHash)
       // 首页的主要动作就是搜：空闲时先取好索引
-      if (route.path.replace(/index\.html$/, '').endsWith('/body-asymmetry-guide/') || document.querySelector('.home-search')) {
+      if (route.path.replace(/index(\.html)?$/, '') === site.value.base || document.querySelector('.home-search')) {
         ;((window as any).requestIdleCallback ?? ((f: () => void) => setTimeout(f, 1200)))(() => warmSearch())
       }
       nextTick(() => revealHashTarget())

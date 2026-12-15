@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vitepress dev",
     "build": "vitepress build && node .vitepress/check-search-index.mjs",
+    "build:static": "vitepress build && node .vitepress/check-search-index.mjs --skip-browser",
     "preview": "vitepress preview"
   },
   "devDependencies": {
