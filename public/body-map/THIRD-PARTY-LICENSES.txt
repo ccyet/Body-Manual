@@ -237,16 +237,30 @@ AUTHORS attributes "Google Inc. and other contributors".
    limitations under the License.
 
 ================================================================================
-3. 3D Anatomical Meshes (./model/*.glb, ./model/vitruvian-morph.bin) and stills (./stills/*.webp)
+3. 3D Anatomical Meshes (./model/*.glb, ./model/vitruvian-morph.bin), stills (./stills/*.webp)
+   and entry-page locator images (./locator/*.webp)
 ================================================================================
 
-Adapted from Z-Anatomy (https://www.z-anatomy.com/), derived from BodyParts3D
-(Copyright © The Database Center for Life Science, DBCLS, Japan).
+Z-Anatomy - The libre 3D atlas of anatomy - CC-BY-SA 4.0
+https://github.com/Z-Anatomy/Models-of-human-anatomy
+(snapshot used here was released before 2027 under CC BY-SA 4.0: Startup.blend
+dated 2023-05-02, as contained in Z-Anatomy.zip at repository commit
+9a4ec0a5c449c1594404eb8cf37634cb29e43379, 2026-12-13)
+
+Based on BodyParts3D, © The Database Center for Life Science
+licensed under CC Attribution 4.0 International
+https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html
+
 Modifications: selected neutral locomotor musculoskeletal structures, grouped by
 34 muscle cards, decimated, bilaterally split for contour cutaway views,
-repaired pectoralis major, rebuilt pectoralis minor / serratus anterior as
-continuous sheets on the rib cage, classical plaster head/face shell, and
-pre-computed Vitruvian dual-pose vertex deltas. The still images in ./stills/
-are renders of these adapted meshes and are shared under the same license.
+repaired pectoralis major, classical plaster head/face shell, and pre-computed
+Vitruvian dual-pose vertex deltas. Pectoralis minor and serratus anterior use the
+original Z-Anatomy meshes, fused into solid muscle bellies by morphological
+closing (dilate, voxel remesh, smooth, erode) and given rounded outlines on the
+origin side (2D opening on a cylindrical unwrap of the rib cage), then lifted
+clear of the ribs. The still images in ./stills/ and the locator images in
+./locator/ are renders of these adapted meshes and are shared under the same
+license.
+
 Distributed under Creative Commons Attribution-ShareAlike 4.0 International
 (CC BY-SA 4.0): https://creativecommons.org/licenses/by-sa/4.0/

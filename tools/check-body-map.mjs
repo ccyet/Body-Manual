@@ -248,10 +248,26 @@ function runStaticBuildChecks(errs) {
       assertCond(alt.length > 12, `[STATIC] ${e.id} 定位图缺少替代文字`, errs)
     }
   }
+  const tplPath = path.join(BODYMAP_DIST, 'THIRD-PARTY-LICENSES.txt')
+  const tpl = fs.existsSync(tplPath) ? fs.readFileSync(tplPath, 'utf8') : ''
+  assertCond(/Z-Anatomy - The libre 3D atlas of anatomy - CC-BY-SA 4\.0/.test(tpl) && /Based on BodyParts3D, © The Database Center for Life Science/.test(tpl) && /\.\/locator\//.test(tpl),
+    '[STATIC] body-map/THIRD-PARTY-LICENSES.txt 缺少 Z-Anatomy / BodyParts3D 指定署名或没有写到定位图', errs)
+  let locCreditOk = 0
+  for (const e of locEntries) {
+    const htmlPath = path.join(DIST, `${e.link.slice(1)}.html`)
+    if (!fs.existsSync(htmlPath)) continue
+    const html = fs.readFileSync(htmlPath, 'utf8')
+    const credits = [...html.matchAll(/<p class="body-loc-credit[^"]*"[^>]*>([\s\S]*?)<\/p>/g)].map((m) => m[1])
+    const good = credits.filter((c) => /图：改编自 Z-Anatomy \/ BodyParts3D/.test(c) &&
+      c.includes('href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans"') &&
+      c.includes(`href="${BASE}body-map/THIRD-PARTY-LICENSES.txt"`))
+    if (credits.length >= 2 && good.length === credits.length) locCreditOk++
+    else errs.push(`[STATIC] ${e.id} 条目页定位图卡片缺少图的许可署名或链接不对（找到 ${credits.length} 处，合格 ${good.length} 处）`)
+  }
   for (const id of Object.keys(locViews)) {
     assertCond(locEntries.some((e) => e.id === id), `[STATIC] locator-views.json 里的 ${id} 不在 pack 里`, errs)
   }
-  Object.assign(stats, { locatorCount: locCount, locatorTotalBytes: locBytes, locatorMaxBytes: locMax })
+  Object.assign(stats, { locatorCount: locCount, locatorTotalBytes: locBytes, locatorMaxBytes: locMax, locatorCreditOk: locCreditOk })
 
   // pack.json：数量、链接、无视频标题，并与条目 frontmatter 对得上
   assertCond(pack.problems?.length === 46, `[STATIC] pack.json 困扰数应为 46，实际 ${pack.problems?.length}`, errs)
@@ -2178,6 +2194,47 @@ async function main() {
         return { width: ${vp.width}, ok, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, textOverflow: cs.textOverflow, whiteSpace: cs.whiteSpace, clippedBy, fullText, links };
       })()`))
     }
+    // 3N. 条目页定位图卡片下的图许可署名：桌面（右栏）、平板（横排）、手机（竖排）都不被裁，两个链接点得到
+    for (const vp of [
+      { width: 1440, height: 900, mobile: false },
+      { width: 900, height: 760, mobile: false },
+      { width: 390, height: 844, mobile: true },
+    ]) {
+      await page.send('Emulation.setDeviceMetricsOverride', { ...vp, deviceScaleFactor: 2 })
+      await setInitialTheme('light')
+      const dcl = waitPageEvent('Page.domContentEventFired')
+      await page.send('Page.navigate', { url: `${homeUrl}${encodeURI('问题/P03_圆肩')}` })
+      await dcl
+      await sleep(600)
+      creditChecks.push(await evalJs(`(async () => {
+        const els = [...document.querySelectorAll('.body-loc-credit')].filter((e) => e.getClientRects().length && getComputedStyle(e).display !== 'none' && e.closest('.body-loc') && getComputedStyle(e.closest('.body-loc')).display !== 'none');
+        const el = els[0];
+        if (!el) return { page: 'P03', width: ${vp.width}, ok: false, why: '没有可见的图许可署名' };
+        el.scrollIntoView({ block: 'center' });
+        await new Promise((r) => setTimeout(r, 250));
+        const cs = getComputedStyle(el);
+        const er = el.getBoundingClientRect();
+        let clippedBy = '';
+        for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+          const ns = getComputedStyle(n);
+          if (/(hidden|clip)/.test(ns.overflow + ns.overflowX + ns.overflowY)) {
+            const nr = n.getBoundingClientRect();
+            if (er.top < nr.top - 1 || er.bottom > nr.bottom + 1 || er.left < nr.left - 1 || er.right > nr.right + 1) { clippedBy = n.id || n.className; break; }
+          }
+        }
+        const links = [...el.querySelectorAll('a')].map((a) => {
+          const r0 = a.getClientRects()[0];
+          const hit = r0 ? document.elementFromPoint(r0.left + r0.width / 2, r0.top + r0.height / 2) : null;
+          return { text: a.textContent.trim(), href: a.getAttribute('href'), inView: !!r0 && r0.top >= 0 && r0.bottom <= innerHeight && r0.left >= 0 && r0.right <= innerWidth, hitSelf: !!hit && (hit === a || a.contains(hit)), deco: getComputedStyle(a).textDecorationLine };
+        });
+        const capSize = getComputedStyle(el.closest('.body-loc').querySelector('.body-loc-text')).fontSize;
+        const ok = el.scrollWidth <= el.clientWidth && cs.textOverflow !== 'ellipsis' && !clippedBy && cs.fontSize === capSize &&
+          /图：改编自 Z-Anatomy \\/ BodyParts3D/.test(el.textContent) && links.length === 2 && links.every((l) => l.inView && l.hitSelf);
+        return { page: 'P03', width: ${vp.width}, ok, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, fontSize: cs.fontSize, capSize, clippedBy, links };
+      })()`))
+    }
+    const tplRes = await evalJs(`fetch(${JSON.stringify(BASE + 'body-map/THIRD-PARTY-LICENSES.txt')}).then((r) => r.status)`)
+    creditChecks.push({ page: 'THIRD-PARTY-LICENSES.txt', ok: tplRes === 200, status: tplRes })
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false })
     regressionChecks.creditVisible = creditChecks
     assertCond(
@@ -2246,7 +2303,7 @@ async function main() {
       [
         `✓ 首页人体地图自动验收全部通过 (${verInfo?.product ?? 'Chromium'}，用时 ${Math.round((Date.now() - verifyT0) / 1000)} 秒)`,
         `  · 首屏 3D 包体（主模型 + 展臂形变）gzip-9: ${staticStats.combined3dGzipMB} MiB (${staticStats.combined3dGzipBytes} B <= ${MAX_INITIAL_3D_GZIP_BYTES} B)；连同 three、插件、解码器、人体地图脚本共 ${(staticStats.all3dDownloadGzipBytes / 1048576).toFixed(3)} MiB，都在页面 load 之后才下载`,
-        `  · 首页服务端渲染文字 ${staticStats.homeSsrTextChars} 字符、8 条热门直链、三个入口齐全；旧试验页只剩 noindex 跳转；静帧 ${staticStats.stillCount} 张共 ${(staticStats.stillTotalBytes / 1048576).toFixed(1)} MiB（首屏 poster ${staticStats.posterBytes.map((b) => (b / 1024).toFixed(1)).join(' / ')} KiB）；条目页定位图 ${staticStats.locatorCount} 张共 ${(staticStats.locatorTotalBytes / 1048576).toFixed(2)} MiB（单张最大 ${(staticStats.locatorMaxBytes / 1024).toFixed(1)} KiB）；pack 与条目 frontmatter 不一致 ${staticStats.packFrontmatterMismatch} 条；46+34 站内链接全通`,
+        `  · 首页服务端渲染文字 ${staticStats.homeSsrTextChars} 字符、8 条热门直链、三个入口齐全；旧试验页只剩 noindex 跳转；静帧 ${staticStats.stillCount} 张共 ${(staticStats.stillTotalBytes / 1048576).toFixed(1)} MiB（首屏 poster ${staticStats.posterBytes.map((b) => (b / 1024).toFixed(1)).join(' / ')} KiB）；条目页定位图 ${staticStats.locatorCount} 张共 ${(staticStats.locatorTotalBytes / 1048576).toFixed(2)} MiB（单张最大 ${(staticStats.locatorMaxBytes / 1024).toFixed(1)} KiB，${staticStats.locatorCreditOk} 个条目页带图的许可署名）；pack 与条目 frontmatter 不一致 ${staticStats.packFrontmatterMismatch} 条；46+34 站内链接全通`,
         `  · 4G 弱网冷缓存 (665 KB/s, 60ms RTT, mode=${weakNetStats.mode}, drawCalls=${weakNetStats.drawCalls}): 首屏静帧 ${weakNetStats.posterReadyMs} ms (FCP ${weakNetStats.fcpMs} ms)，左栏可点 ${weakNetStats.uiInteractiveMs} ms，页面 load ${weakNetStats.loadEventMs} ms 后 ${weakNetStats.threeCodeStartMs} ms 才开始下三维，3D 可互动 ${weakNetStats.threeReadyMs} ms`,
         `  · 三维第一帧与静帧轮廓最大偏差：桌面 ${regressionChecks.posterAlign_desktop?.maxDelta}px / 手机 ${regressionChecks.posterAlign_mobile?.maxDelta}px / 窄窗口 ${regressionChecks.posterAlign_narrow?.maxDelta}px / 深色减少动态 ${regressionChecks.posterAlign_dark_reduced?.maxDelta}px`,
         `  · 预热后点困扰与拖动实测: 长任务 ${frameStats.longTasks.length} 次，平均帧间隔 ${frameStats.avgFrameMs} ms，P95 帧间隔 ${frameStats.p95FrameMs} ms；拖动阻尼同一时间戳最大 rAF 回调 ${regressionChecks.desktopDragRaf?.maxPerTimestamp} 次`,

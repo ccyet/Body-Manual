@@ -55,5 +55,10 @@ const src = (t: 'light' | 'dark') => withBase(`/body-map/locator/${id.value}-${t
         <span class="body-loc-go">在人体地图里转着看 <span aria-hidden="true">→</span></span>
       </figcaption>
     </a>
+    <!-- 图的许可署名放在卡片链接外面（链接里不能再套链接），仍在同一张卡片里 -->
+    <p class="body-loc-credit">
+      图：改编自 Z-Anatomy / BodyParts3D，<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans" target="_blank" rel="noopener">CC BY-SA 4.0</a>
+      · <a :href="withBase('/body-map/THIRD-PARTY-LICENSES.txt')">第三方许可</a>
+    </p>
   </figure>
 </template>
