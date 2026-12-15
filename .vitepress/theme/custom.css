@@ -320,12 +320,14 @@
   transition: border-color var(--dur-state) var(--ease-standard);
 }
 .dark .body-loc-link { background: #1b1e23; }
+.vp-doc .body-loc-link, .vp-doc .body-loc-link:hover { text-decoration: none; color: inherit; } /* 正文链接默认带下划线，这里整块是一张卡 */
 .body-loc-link:hover { border-color: var(--coral); }
 .body-loc-pic { display: block; }
 .body-loc-pic img { display: block; height: 100%; width: auto; }
 .dark .body-loc .loc-light, html:not(.dark) .body-loc .loc-dark { display: none; }
 .body-loc-text { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.55; color: var(--vp-c-text-2); }
 .body-loc-go { color: var(--coral-ink); white-space: nowrap; }
+.body-loc-where { color: var(--vp-c-text-1); }
 
 .body-loc--aside { margin-bottom: 22px; }
 .body-loc--aside .body-loc-link { flex-direction: column; }

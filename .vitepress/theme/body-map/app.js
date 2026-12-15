@@ -1973,7 +1973,7 @@ export function createBodyMap({ root, assetBase, siteBase = '/', isDark = false 
   function targetPixelRatio() {
     if (isSoftwareGl) return 0.75
     const dpr = window.devicePixelRatio || 1
-    const cap = window.innerWidth <= 820 ? 2.5 : 2
+    const cap = window.innerWidth <= 820 ? 3 : 2 // 手机 3 倍屏按满分辨率画：画布像素仍少于桌面 2 倍，卡顿时由调速器往下降
     const want = Math.min(dpr, cap)
     return Math.max(Math.min(1, dpr), +(want * dprScale).toFixed(3))
   }

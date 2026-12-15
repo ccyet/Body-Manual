@@ -36,6 +36,8 @@ const alt = computed(() =>
     ? `人体${views.value[0]}和${views.value[1]}示意，亮起的部位：${muscles.value.map((m) => m.label).join('；')}`
     : `人体${views.value[0]}和${views.value[1]}示意，亮起的部位：${selfLabel.value}`,
 )
+// 肌群卡的「它在哪」一句由 config.mts 在构建时从卡片正文取出，放进 frontmatter
+const where = computed(() => (isMuscle.value ? String(frontmatter.value.locator_where ?? '') : ''))
 const href = computed(() => withBase(isProblem.value ? `/?p=${id.value}` : `/?m=${id.value}`))
 const src = (t: 'light' | 'dark') => withBase(`/body-map/locator/${id.value}-${t}.webp`)
 </script>
@@ -48,6 +50,7 @@ const src = (t: 'light' | 'dark') => withBase(`/body-map/locator/${id.value}-${t
         <img class="loc-dark" :src="src('dark')" alt="" width="560" height="700" loading="lazy" decoding="async" />
       </span>
       <figcaption class="body-loc-text">
+        <span v-if="where" class="body-loc-where">{{ where }}</span>
         <span class="body-loc-cap">{{ caption }}</span>
         <span class="body-loc-go">在人体地图里转着看 <span aria-hidden="true">→</span></span>
       </figcaption>
