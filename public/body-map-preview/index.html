@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="robots" content="noindex" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>人体地图已移到首页 · 身体问题索引</title>
+  <link rel="canonical" href="../" />
+  <script>
+    // 试验页已并入首页：带上原来的 ?p= / ?m= 和锚点一起跳过去，旧链接照样能打开对应的困扰或肌群
+    (function () {
+      var q = new URLSearchParams(location.search);
+      var keep = new URLSearchParams();
+      ['p', 'm'].forEach(function (k) { var v = q.get(k); if (v) keep.set(k, v); });
+      var s = keep.toString();
+      location.replace('../' + (s ? '?' + s : '') + location.hash);
+    })();
+  </script>
+  <meta http-equiv="refresh" content="0; url=../" />
+</head>
+<body>
+  <p>人体地图已经移到首页。如果没有自动跳转，请点这里：<a href="../">回到首页</a>。</p>
+</body>
+</html>

@@ -7,3 +7,21 @@
 简明说明：https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans
 
 本仓库内容是科普信息，不构成医疗建议。
+
+本仓库其他部分
+
+以下内容不适用上面的 CC BY-NC-SA 4.0，各自按原许可发布：
+
+- 人体模型及其渲染图：public/body-map/model/、public/body-map/stills/、public/body-map/locator/
+  （三维模型、首页静帧、条目页定位图），以及 public/viewer-sample/model/ 里的试验版模型。
+  改编自 Z-Anatomy（https://github.com/Z-Anatomy/Models-of-human-anatomy），
+  源自 BodyParts3D © The Database Center for Life Science（现行许可 CC BY 4.0），
+  按 CC BY-SA 4.0 发布：https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans
+  署名和改动说明见 public/body-map/THIRD-PARTY-LICENSES.txt。
+- three.js：MIT 许可，打包进站点的人体地图脚本；全文见 public/body-map/THIRD-PARTY-LICENSES.txt 第 1 节。
+- Draco 解码器（public/body-map/draco/、public/viewer-sample/draco/）：Apache License 2.0；
+  全文见 public/body-map/THIRD-PARTY-LICENSES.txt 第 2 节。
+- 站内搜索框组件（.vitepress/theme/LocalSearchBox.vue）：基于 VitePress 默认搜索框改写，MIT 许可；
+  全文见 public/VitePress-MIT-LICENSE.txt。
+- 标题字体霞鹜文楷（LXGW WenKai，npm 包 lxgw-wenkai-webfont）：SIL Open Font License 1.1，
+  许可文本随站点分发为 LXGW-WenKai-OFL.txt。

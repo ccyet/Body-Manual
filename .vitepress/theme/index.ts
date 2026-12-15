@@ -3,25 +3,29 @@ import { h, nextTick, onMounted, onUnmounted, provide, watch } from 'vue'
 import { useData, useRoute } from 'vitepress'
 import mediumZoom from 'medium-zoom'
 import MetaBar from './MetaBar.vue'
+import BodyLocator from './BodyLocator.vue'
 import DocNote from './DocNote.vue'
-import HomeSearch from './HomeSearch.vue'
+import BodyMapHome from './body-map/BodyMapHome.vue'
 import HomeHot from './HomeHot.vue'
 import NotFound from './NotFound.vue'
 import { onDocClick, pageEnter, revealHashTarget, warmSearch } from './interactions'
 import 'lxgw-wenkai-webfont/lxgwwenkai-regular.css'
 import './custom.css'
+import './body-map/body-map.css'
 
 export default {
   extends: DefaultTheme,
   Layout: () =>
     h(DefaultTheme.Layout, null, {
       'doc-footer-before': () => h(DocNote),
-      'home-hero-actions-after': () => h(HomeSearch),
+      'aside-top': () => h(BodyLocator, { place: 'aside' }),
+      'home-hero-before': () => h(BodyMapHome),
       'home-features-after': () => h(HomeHot),
       'not-found': () => h(NotFound),
     }),
   enhanceApp({ app }) {
     app.component('MetaBar', MetaBar)
+    app.component('BodyLocator', BodyLocator)
   },
   setup() {
     const route = useRoute()

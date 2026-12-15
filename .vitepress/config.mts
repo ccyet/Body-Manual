@@ -428,6 +428,13 @@ export default defineConfig({
           find: /^.*\/VPLocalSearchBox\.vue$/,
           replacement: path.resolve(__dirname, 'theme/LocalSearchBox.vue'),
         },
+        // 本页目录高亮：原版卸载后仍有排队的 rAF / setTimeout 去改 marker.style，换成会取消回调的版本
+        {
+          find: /^.*\/VPDocAsideOutline\.vue$/,
+          replacement: path.resolve(__dirname, 'theme/DocAsideOutline.vue'),
+        },
+        // 人体地图用随仓库带的 three.js（r170，MIT），不走 npm 依赖；只在首页懒加载的分块里
+        { find: /^three$/, replacement: path.resolve(__dirname, 'theme/body-map/vendor/three.module.min.js') },
       ],
     },
   },
@@ -446,7 +453,8 @@ export default defineConfig({
         const i = state.tokens.findIndex((t) => t.type === 'heading_close' && t.tag === 'h1')
         if (i < 0) return
         const tok = new state.Token('html_block', '', 0)
-        tok.content = '<MetaBar />\n'
+        // 信息条下面接人体定位图（窄屏显示；宽屏的那份在右侧目录栏顶部）
+        tok.content = '<MetaBar />\n<BodyLocator place="inline" />\n'
         state.tokens.splice(i + 1, 0, tok)
       })
 
@@ -590,6 +598,14 @@ export default defineConfig({
     const nb = neighbors.get('/' + pageData.relativePath.replace(/\.md$/, ''))
     pageData.frontmatter.prev = nb ? nb.prev : false
     pageData.frontmatter.next = nb ? nb.next : false
+    // 肌群卡的定位图旁边写一行「它在哪」：原样取卡片「在哪里」第一句（去掉出处角标）；第一句没说到肌肉时再接一句
+    if (pageData.relativePath.startsWith('肌群/')) {
+      const md = fs.readFileSync(path.join(ROOT, pageData.relativePath), 'utf8')
+      const para = md.split(/^## 在哪里\s*$/m)[1]?.split(/\n\s*\n/).map((x) => x.trim()).find(Boolean) ?? ''
+      const sents = para.replace(/\s*\[[\d,\s]+\]/g, '').match(/[^。]+。/g) ?? []
+      const where = /[肌肉]|筋膜/.test(sents[0] ?? '') ? sents.slice(0, 1) : sents.slice(0, 2)
+      if (where.length) pageData.frontmatter.locator_where = where.join('')
+    }
   },
   buildEnd(site) {
     // 标题字体霞鹜文楷按 SIL OFL 1.1 分发，许可文本随网站一起发布

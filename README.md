@@ -83,8 +83,10 @@
 
 ## 许可
 
-文字和模型、配图分开适用两种许可：
+文字和模型、配图分开适用两种许可，网站用到的第三方代码和字体按各自原许可：
 
 - **文字内容（CC BY-NC-SA 4.0）**：采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 许可。可以转载和改编，需要署名「身体不对称君」、不用于商业目的、改编后用同样的许可发布。
-- **人体模型和由模型生成的图（CC BY-SA 4.0）**：人体模型取自 [Z-Anatomy](https://www.z-anatomy.com/)（源自 BodyParts3D © DBCLS）。模型本身和由模型生成的配图按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans) 发布，和文字内容的许可分开。
-- **字体与网站组件**：网站的标题字体是[霞鹜文楷](https://github.com/lxgw/LxgwWenKai)，按 SIL Open Font License 1.1 使用。站内搜索框组件（`.vitepress/theme/LocalSearchBox.vue`）基于 [VitePress](https://github.com/vuejs/vitepress) 默认搜索框改写，保留上游 MIT 许可（全文见 `public/VitePress-MIT-LICENSE.txt`）。三维结构查看器试验版（`public/viewer-sample/`）用到 [three.js](https://threejs.org/)（MIT）和 Draco 解码器（Apache-2.0）。其余网站构建配置（`.vitepress/` 等）照文字的许可一起发布。
+- **人体模型和由模型生成的图（CC BY-SA 4.0）**：人体模型取自 [Z-Anatomy](https://github.com/Z-Anatomy/Models-of-human-anatomy)（源自 BodyParts3D © DBCLS；BodyParts3D 现行许可为 CC BY 4.0）。三维模型（`public/body-map/model/`）、首页静帧（`public/body-map/stills/`）、条目页定位图（`public/body-map/locator/`）和这些模型的其他渲染图按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans) 发布，和文字内容的许可分开；署名和改动说明见 `public/body-map/THIRD-PARTY-LICENSES.txt`。
+- **第三方代码**：[three.js](https://threejs.org/)（MIT）、Draco 解码器（`public/body-map/draco/`，Apache 2.0），全文见 `public/body-map/THIRD-PARTY-LICENSES.txt`。站内搜索框组件（`.vitepress/theme/LocalSearchBox.vue`）基于 [VitePress](https://github.com/vuejs/vitepress) 默认搜索框改写，保留上游 MIT 许可（全文见 `public/VitePress-MIT-LICENSE.txt`）。三维结构查看器试验版（`public/viewer-sample/`）同样用到 three.js 和 Draco 解码器。
+- **字体**：网站的标题字体是[霞鹜文楷](https://github.com/lxgw/LxgwWenKai)，按 SIL Open Font License 1.1 使用，许可文本随站点分发为 `LXGW-WenKai-OFL.txt`。
+- 其余网站构建配置（`.vitepress/` 等）照文字的许可一起发布。
