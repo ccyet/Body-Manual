@@ -31,6 +31,9 @@ function parseHttpsUrl(name, raw) {
   if (u.protocol !== 'https:' && !(loopback && u.protocol === 'http:')) {
     throw new Error(`${name} 要用 https:// 开头，现在是「${raw}」`)
   }
+  if (u.hostname.endsWith('.')) {
+    throw new Error(`${name} 的域名末尾不要带点：「${raw}」`)
+  }
   if (u.username || u.password || u.search || u.hash) {
     throw new Error(`${name} 不要带账号、查询参数或 # 锚点：「${raw}」`)
   }

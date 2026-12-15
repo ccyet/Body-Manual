@@ -42,9 +42,15 @@ function newShortFile(rel) {
   return fs.existsSync(f) ? f : null
 }
 function shortTarget(rel) {
+  if (!NEW_DIST || !SHORT_RE.test(rel)) return null
   const f = newShortFile(rel)
-  if (!f) return null
-  return fs.readFileSync(f, 'utf-8').match(/<link rel="canonical" href="([^"]+)"/)?.[1] ?? null
+  // 给了 --new-dist 却找不到短链页或取不到它的去向，说明根路径构建出了问题，直接算失败，不退回只验第一跳
+  const target = f ? fs.readFileSync(f, 'utf-8').match(/<link rel="canonical" href="([^"]+)"/)?.[1] : null
+  if (!target) {
+    console.error(`--new-dist 里没有短链页 ${rel}.html 或取不到它的 canonical：${NEW_DIST}`)
+    process.exit(1)
+  }
+  return target
 }
 
 function walkHtml(dir, out = []) {
