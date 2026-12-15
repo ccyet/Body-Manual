@@ -127,6 +127,7 @@ export function buildExpectedSitemapSet(expectedEntries) {
   const urls = new Set([
     `${SITE_ORIGIN}${BASE}`,
     encodePath('阅读说明'),
+    encodePath('隐私说明'),
     encodePath('索引_按问题'),
     encodePath('索引_按部位'),
   ])

@@ -90,3 +90,5 @@
 - **第三方代码**：[three.js](https://threejs.org/)（MIT）、Draco 解码器（`public/body-map/draco/`，Apache 2.0），全文见 `public/body-map/THIRD-PARTY-LICENSES.txt`。站内搜索框组件（`.vitepress/theme/LocalSearchBox.vue`）基于 [VitePress](https://github.com/vuejs/vitepress) 默认搜索框改写，保留上游 MIT 许可（全文见 `public/VitePress-MIT-LICENSE.txt`）。三维结构查看器试验版（`public/viewer-sample/`）同样用到 three.js 和 Draco 解码器。
 - **字体**：网站的标题字体是[霞鹜文楷](https://github.com/lxgw/LxgwWenKai)，按 SIL Open Font License 1.1 使用，许可文本随站点分发为 `LXGW-WenKai-OFL.txt`。
 - 其余网站构建配置（`.vitepress/` 等）照文字的许可一起发布。
+- **补模型的约定**：今后补充或更换人体模型，只从 2026 年存档的 Z-Anatomy 快照取材（提交 `9a4ec0a5c449c1594404eb8cf37634cb29e43379`，2026-12-13，当时按 CC BY-SA 4.0 发布），不用 Z-Anatomy 2027 年及以后发布的版本。按它的许可文档，2027 年起发布的内容改为 CC BY-NC-SA 4.0。
+- **参与贡献**：提交修改前请读 `CONTRIBUTING.md`。

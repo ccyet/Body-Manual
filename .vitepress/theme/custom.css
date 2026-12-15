@@ -208,7 +208,7 @@
 /* 正文末尾的许可和免责 */
 .doc-note { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--vp-c-divider); font-size: 13px; line-height: 1.7; color: var(--vp-c-text-3); }
 .doc-note p { margin: 4px 0; }
-.doc-note a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.doc-note a { color: inherit; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 
 /* ───────── 侧栏 ───────── */
 .VPSidebarItem.level-0 > .item .text { font-weight: 600; }

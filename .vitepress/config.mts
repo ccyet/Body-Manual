@@ -140,6 +140,7 @@ const sidebar = [
     { text: '按问题查', link: '/索引_按问题' },
     { text: '按部位查', link: '/索引_按部位' },
     { text: '阅读说明', link: '/阅读说明' },
+    { text: '隐私说明', link: '/隐私说明' },
   ] },
   ...PROBLEM_GROUPS.map((g) => ({
     text: `${g}问题`,
@@ -183,7 +184,7 @@ for (const e of all) {
   }
   for (const tok of seenInDoc) corpusTermDf.set(tok, (corpusTermDf.get(tok) ?? 0) + 1)
 }
-const EXCLUDED_SEARCH_FILES = new Set(['index.md', 'README.md', '阅读说明.md', '索引_按问题.md', '索引_按部位.md'])
+const EXCLUDED_SEARCH_FILES = new Set(['index.md', 'README.md', '阅读说明.md', '隐私说明.md', '索引_按问题.md', '索引_按部位.md'])
 const SEARCH_FIELD_SEP = '\n\u0000\n'
 
 // 将共用栏目词表内联进纯函数体，兼容 VitePress 序列化到前端时的 new Function 反序列化，避免外部闭包引用报错
@@ -415,7 +416,7 @@ export default defineConfig({
   cleanUrls: true,
   // README 留给 GitHub，网站上作「阅读说明」；首页是单独的 index.md
   rewrites: { 'README.md': '阅读说明.md' },
-  srcExclude: ['**/node_modules/**', 'LICENSE'],
+  srcExclude: ['**/node_modules/**', 'LICENSE', 'CONTRIBUTING.md', '.github/**'],
   lastUpdated: false,
   sitemap: {
     hostname: 'https://ccyet.github.io/body-asymmetry-guide/',
