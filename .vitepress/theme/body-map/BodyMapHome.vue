@@ -206,5 +206,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+    <!-- 窄屏的署名放在舞台下面，全文换行显示，人体高度不变；宽屏仍用舞台里那行 -->
+    <p class="stage-credit-below">
+      三维画面只用来看清结构在哪里，不能判断病因或替代面诊。模型改编自 Z-Anatomy / BodyParts3D © DBCLS（筛选、合并、减面），按
+      <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans" target="_blank" rel="noopener">CC BY-SA 4.0</a>
+      发布，和条目文字的 CC BY-NC-SA 4.0 分开 · <a :href="withBase('/body-map/THIRD-PARTY-LICENSES.txt')">第三方许可</a>
+    </p>
   </section>
 </template>

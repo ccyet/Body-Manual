@@ -2138,6 +2138,54 @@ async function main() {
       errs,
     )
 
+    // 3M. 模型署名（CC BY-SA 4.0）在手机、窄窗口、桌面三种宽度下全文可见：不被省略号裁掉，许可证和第三方许可两个链接看得见、点得到
+    const creditChecks = []
+    for (const vp of [
+      { width: 390, height: 844, mobile: true },
+      { width: 900, height: 760, mobile: false },
+      { width: 1440, height: 900, mobile: false },
+    ]) {
+      await page.send('Emulation.setDeviceMetricsOverride', { ...vp, deviceScaleFactor: 2 })
+      await gotoHome('', 'light')
+      await waitBodyMapReady()
+      creditChecks.push(await evalJs(`(async () => {
+        const els = [...document.querySelectorAll('#body-map .stage-credit, #body-map .stage-credit-below')].filter((e) => getComputedStyle(e).display !== 'none');
+        const el = els[0];
+        if (els.length !== 1 || !el) return { width: ${vp.width}, ok: false, why: '可见的署名段落不是正好一段', count: els.length };
+        el.scrollIntoView({ block: 'center' });
+        await new Promise((r) => setTimeout(r, 250));
+        const cs = getComputedStyle(el);
+        const text = el.textContent.replace(/\\s+/g, ' ').trim();
+        const links = [...el.querySelectorAll('a')].map((a) => {
+          const r = a.getBoundingClientRect();
+          const r0 = a.getClientRects()[0] || r;
+          const hit = document.elementFromPoint(r0.left + r0.width / 2, r0.top + r0.height / 2);
+          return { text: a.textContent.trim(), w: Math.round(r.width), h: Math.round(r.height), inView: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth, hitSelf: hit === a || a.contains(hit) };
+        });
+        // 每个祖先都不能把署名裁掉（overflow 隐藏且盒子比署名小）
+        const er = el.getBoundingClientRect();
+        let clippedBy = '';
+        for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+          const ns = getComputedStyle(n);
+          if (/(hidden|clip)/.test(ns.overflow + ns.overflowX + ns.overflowY)) {
+            const nr = n.getBoundingClientRect();
+            if (er.top < nr.top - 1 || er.bottom > nr.bottom + 1 || er.left < nr.left - 1 || er.right > nr.right + 1) { clippedBy = n.id || n.className; break; }
+          }
+        }
+        const fullText = /Z-Anatomy/.test(text) && /BodyParts3D/.test(text) && /CC BY-SA 4\\.0/.test(text) && /第三方许可/.test(text);
+        const ok = el.scrollWidth <= el.clientWidth && cs.textOverflow !== 'ellipsis' && !clippedBy && fullText &&
+          links.length === 2 && links.every((l) => l.w > 0 && l.h > 0 && l.inView && l.hitSelf);
+        return { width: ${vp.width}, ok, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, textOverflow: cs.textOverflow, whiteSpace: cs.whiteSpace, clippedBy, fullText, links };
+      })()`))
+    }
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false })
+    regressionChecks.creditVisible = creditChecks
+    assertCond(
+      creditChecks.every((c) => c.ok),
+      `[CREDIT] 模型署名在某个宽度下被裁或链接点不到: ${JSON.stringify(creditChecks)}`,
+      errs,
+    )
+
     // 3I. 手机：手指放在人体上竖着滑，页面照常往下滚（三维只吃横向拖动）
     await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: true })

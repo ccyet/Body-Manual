@@ -583,7 +583,8 @@
   position: absolute; left: var(--panel-l); right: 24px; bottom: 11px; z-index: 6;
   font-size: 11px; line-height: 1.5; color: var(--credit-ink); letter-spacing: 0.01em;
 }
-.stage-credit a { color: var(--credit-link); text-decoration: underline; text-underline-offset: 2px; }
+.stage-credit a, .stage-credit-below a { color: var(--credit-link); text-decoration: underline; text-underline-offset: 2px; }
+.stage-credit-below { display: none; }
 
 .fallback-box {
   position: absolute; right: 28px; bottom: 44px; z-index: 10; max-width: 390px;
@@ -634,9 +635,9 @@
     border-radius: 20px;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) auto auto auto;
-    grid-template-areas: "hero" "fig" "seg" "bar" "credit";
-    padding: 14px 12px 0;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "hero" "fig" "seg" "bar";
+    padding: 14px 12px 12px;
   }
   .hud-left { display: contents; }
   .hero-copy { grid-area: hero; position: relative; z-index: 8; }
@@ -644,11 +645,13 @@
   .hud-bottom { grid-area: seg; position: relative; left: auto; bottom: auto; justify-self: center; margin: 6px 0 10px; }
   .problem-bar { grid-area: bar; position: relative; z-index: 8; margin-top: 0; padding: 9px 10px; border-radius: 17px; }
   .active-box { grid-area: sheet; position: relative; z-index: 9; }
-  .stage-credit {
-    grid-area: credit; position: relative; left: auto; right: auto; bottom: auto;
-    margin: 6px 0 7px; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center;
+  /* 舞台里那一行收起，换成舞台下面的全文署名（CC BY-SA 要求读者能看到并点到许可） */
+  .stage-credit { display: none; }
+  .stage-credit-below {
+    display: block; margin: 10px 6px 0; font-size: 11px; line-height: 1.6;
+    color: var(--vp-c-text-2); text-align: left; overflow-wrap: anywhere;
   }
-  .stage-credit a { pointer-events: auto; }
+  .stage-credit-below a { color: var(--vp-c-text-1); white-space: nowrap; }
 
   /* 人体宽约 92% 舞台宽（圆会被左右裁一点），整组「圆顶到标尺」在中间这一格里居中 */
   .vit-frame {
@@ -679,8 +682,8 @@
   /* 选了困扰或肌群：标题收起，常被问到的移到顶上，详情卡贴底 */
   .bm-root.has-active-problem .stage-shell,
   .bm-root.has-picked-card .stage-shell {
-    grid-template-rows: auto auto minmax(0, 1fr) auto auto;
-    grid-template-areas: "hero" "bar" "fig" "sheet" "credit";
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "hero" "bar" "fig" "sheet";
     padding-top: 10px;
   }
   .bm-root.has-active-problem .hero-copy,
