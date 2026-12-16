@@ -39,7 +39,7 @@ from typing import Callable
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CACHE = ROOT / ".vitepress" / "cache" / "pubmed-esummary-cache.json"
-USER_AGENT = "body-asymmetry-guide-citation-checker/2.0"
+USER_AGENT = "body-manual-citation-checker/2.0"
 BATCH_SIZE = 150
 RATE_SLEEP_SECONDS = 0.42  # <= 2.38 req/s，遵守 NCBI 无 API key 3 req/s 上限
 

@@ -1,8 +1,8 @@
 {
-  "name": "body-asymmetry-guide",
+  "name": "body-manual",
   "private": true,
   "type": "module",
-  "description": "网站构建配置：把仓库里的 Markdown 生成为 https://ccyet.github.io/body-asymmetry-guide/",
+  "description": "网站构建配置：把仓库里的 Markdown 生成为 https://ccyet.github.io/Body-Manual/",
   "scripts": {
     "dev": "vitepress dev",
     "build": "vitepress build && node .vitepress/check-search-index.mjs",

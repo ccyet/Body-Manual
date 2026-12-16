@@ -1,15 +1,15 @@
 // 站点地址、旧地址跳转和备案号，全部由环境变量决定；构建配置、搜索门禁和人体地图验收脚本共用这一份。
-// 什么都不设时和改造前完全一样：GitHub Pages 子路径 /body-asymmetry-guide/。
+// 什么都不设时和改造前完全一样：GitHub Pages 子路径 /Body-Manual/。
 //
-//   SITE_BASE      站点路径前缀。默认 /body-asymmetry-guide/；自有域名时设 /
+//   SITE_BASE      站点路径前缀。默认 /Body-Manual/；自有域名时设 /
 //   SITE_URL       站点网址，用于 sitemap、canonical、robots.txt、短链等所有绝对地址。
-//                  默认 https://ccyet.github.io/body-asymmetry-guide/。只写域名（https://www.example.com）时接上 SITE_BASE，这时 SITE_BASE 必须设
+//                  默认 https://ccyet.github.io/Body-Manual/。只写域名（https://www.example.com）时接上 SITE_BASE，这时 SITE_BASE 必须设
 //   REDIRECT_TO    新网站的域名（如 https://www.example.com）。设了以后，这份构建的每个页面都跳到新域名下的同一路径（只给 GitHub Pages 那份构建用）
 //   ICP_NUMBER     ICP 备案号，例：京ICP备2026000000号-1。不设不显示
 //   GONGAN_NUMBER  公安备案号，例：京公网安备11010502000000号。不设不显示
 
-const DEFAULT_BASE = '/body-asymmetry-guide/'
-const DEFAULT_URL = 'https://ccyet.github.io/body-asymmetry-guide/'
+const DEFAULT_BASE = '/Body-Manual/'
+const DEFAULT_URL = 'https://ccyet.github.io/Body-Manual/'
 
 const env = (name) => String(process.env[name] ?? '').trim()
 

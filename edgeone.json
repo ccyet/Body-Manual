@@ -4,6 +4,8 @@
   "outputDirectory": ".vitepress/dist",
   "nodeVersion": "22.21.1",
   "redirects": [
+    { "source": "/Body-Manual", "destination": "/", "statusCode": 301 },
+    { "source": "/Body-Manual/*", "destination": "/:splat", "statusCode": 301 },
     { "source": "/body-asymmetry-guide", "destination": "/", "statusCode": 301 },
     { "source": "/body-asymmetry-guide/*", "destination": "/:splat", "statusCode": 301 }
   ],

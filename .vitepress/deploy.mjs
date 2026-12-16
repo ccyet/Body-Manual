@@ -4,8 +4,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { SITE_BASE, CANONICAL_ROOT, REDIRECT_ROOT, IS_CLOUDFLARE_PAGES, encodeRelPath } from './site-env.mjs'
 
-// 旧的 GitHub Pages 路径前缀：有人把 github.io 链接里的域名换成新域名时，还能落到同一页
-const LEGACY_GITHUB_BASE = '/body-asymmetry-guide/'
+// GitHub Pages 用过的路径前缀：有人把 github.io 链接里的域名换成新域名时，还能落到同一页。
+// /Body-Manual/ 是现在的仓库名；/body-asymmetry-guide/ 是 2026-12-15 改名前的旧名，已经发出去的链接里还有
+const LEGACY_GITHUB_BASES = ['/Body-Manual/', '/body-asymmetry-guide/']
 
 export const CLOUDFLARE_HEADERS = [
   '# 由 .vitepress/deploy.mjs 在 Cloudflare Pages 构建时生成',
@@ -26,9 +27,8 @@ export const CLOUDFLARE_HEADERS = [
 
 export const CLOUDFLARE_REDIRECTS = [
   '# 由 .vitepress/deploy.mjs 在 Cloudflare Pages 构建时生成',
-  '# 把 github.io 链接的域名换成新域名、路径里还带着 /body-asymmetry-guide/ 时，去掉这段前缀（静态规则在前）',
-  `${LEGACY_GITHUB_BASE.slice(0, -1)} / 301`,
-  `${LEGACY_GITHUB_BASE}* /:splat 301`,
+  '# 把 github.io 链接的域名换成新域名、路径里还带着 /Body-Manual/ 或改名前的 /body-asymmetry-guide/ 时，去掉这段前缀（静态规则在前）',
+  ...LEGACY_GITHUB_BASES.flatMap((b) => [`${b.slice(0, -1)} / 301`, `${b}* /:splat 301`]),
   '',
 ].join('\n')
 

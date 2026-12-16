@@ -9,7 +9,7 @@ import zlib from 'node:zlib'
 
 import { SITE_BASE } from '../../.vitepress/site-env.mjs'
 
-// 站点路径前缀跟构建一致，由环境变量 SITE_BASE 决定（默认 /body-asymmetry-guide/）
+// 站点路径前缀跟构建一致，由环境变量 SITE_BASE 决定（默认 /Body-Manual/）
 export const BASE = SITE_BASE
 
 export const MIME = {
