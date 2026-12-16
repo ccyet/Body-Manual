@@ -10,8 +10,8 @@ import {
 import { writeDeployFiles, injectRedirects } from './deploy.mjs'
 
 const ROOT = path.resolve(__dirname, '..')
-const REPO = 'https://github.com/ccyet/body-asymmetry-guide'
-// 站点路径和网址由环境变量决定，不设时是 GitHub Pages 的 /body-asymmetry-guide/（见 site-env.mjs）
+const REPO = 'https://github.com/ccyet/Body-Manual'
+// 站点路径和网址由环境变量决定，不设时是 GitHub Pages 的 /Body-Manual/（见 site-env.mjs）
 const BASE = SITE_BASE
 
 // 构建前校验已安装 VitePress 版本与上游搜索框原组件 SHA-256，版本升级或上游变动时立即拦截并提示人工复核

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 有侧栏的页面默认不显示全站页脚，许可和免责放在每篇正文末尾
 import { withBase } from 'vitepress'
-const REPO = 'https://github.com/ccyet/body-asymmetry-guide'
+const REPO = 'https://github.com/ccyet/Body-Manual'
 </script>
 
 <template>
