@@ -174,9 +174,9 @@ function activateLink(hash: string | null) {
 .content {
   position: relative;
   border-left: 1px solid var(--vp-c-divider);
-  padding-left: 16px;
-  font-size: 13px;
-  font-weight: 500;
+  padding-left: 14px;
+  font-size: var(--fs-sm, 13px);
+  font-weight: 400;
 }
 
 .outline-marker {
@@ -190,14 +190,16 @@ function activateLink(hash: string | null) {
   height: 18px;
   background-color: var(--vp-c-brand-1);
   transition:
-    top 0.25s cubic-bezier(0, 1, 0.5, 1),
-    background-color 0.5s,
-    opacity 0.25s;
+    top var(--dur-panel, 220ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color var(--dur-state, 160ms),
+    opacity var(--dur-panel, 220ms);
 }
 
 .outline-title {
-  line-height: 32px;
-  font-size: 14px;
+  line-height: 30px;
+  font-size: var(--fs-xs, 12px);
   font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--vp-c-text-3);
 }
 </style>

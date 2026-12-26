@@ -31,7 +31,7 @@ const shortTitle = (t: string) => t.split(/[、，]/)[0]
     <div v-if="level" class="meta-row">
       <span class="meta-key">证据等级</span>
       <a class="meta-val level" :href="withBase('/阅读说明#证据等级')">
-        <b>{{ level }}</b><span v-if="LEVEL[level]" class="meta-note">　主要结论所依据的最高等级：{{ LEVEL[level] }}</span><span class="meta-more">分级标准 ›</span>
+        <b>{{ level }}</b><span v-if="LEVEL[level]" class="meta-note">主要结论所依据的最高等级：{{ LEVEL[level] }}</span><span class="meta-more">分级标准 ›</span>
       </a>
     </div>
     <div v-if="muscles.length" class="meta-row">

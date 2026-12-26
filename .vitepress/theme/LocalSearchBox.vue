@@ -721,42 +721,44 @@ function onMouseMove(e: MouseEvent) {
 .clear-button { transition: opacity var(--dur-state) var(--ease-out), transform var(--dur-state) var(--ease-out); }
 .search-actions .clear-button[disabled] { opacity: 0; transform: scale(0.8); pointer-events: none; }
 .search-bar { transition: border-color var(--dur-state) var(--ease-out); }
-.suggest { padding: 4px 4px 8px; }
-.suggest-label { font-size: 13px; letter-spacing: 0.12em; color: var(--vp-c-text-3); margin-bottom: 12px; }
-.suggest-pills { display: flex; flex-wrap: wrap; gap: 10px; }
+.suggest { padding: 4px 6px 8px; }
+.suggest-label { font-size: var(--fs-xs, 12px); font-weight: 500; letter-spacing: 0.06em; color: var(--vp-c-text-3); margin-bottom: 10px; }
+.suggest-pills { display: flex; flex-wrap: wrap; gap: 8px; }
 .suggest-pill {
-  padding: 7px 16px; border-radius: 999px; border: 1px solid var(--vp-c-border);
-  font-size: 15px; color: var(--vp-c-text-1); background: var(--vp-c-bg);
-  transition: border-color var(--dur-state) var(--ease-out), transform var(--dur-state) var(--ease-out);
+  padding: 6px 14px; border-radius: 999px; border: 1px solid var(--vp-c-border);
+  font-size: var(--fs-md, 14px); line-height: 1.45; color: var(--vp-c-text-1); background: var(--vp-c-bg);
+  transition: border-color var(--dur-state) var(--ease-out), background-color var(--dur-state) var(--ease-out), transform var(--dur-state) var(--ease-out);
 }
-.suggest-pill:hover { border-color: var(--coral); }
+.suggest-pill:hover { border-color: var(--coral); background: var(--vp-c-bg-elv); }
 .suggest-pill:active { transform: scale(0.97); }
 .no-results.loading { animation: sb-breathe 900ms ease-in-out infinite alternate; }
 @keyframes sb-breathe { from { opacity: 0.45; } to { opacity: 0.9; } }
-.weak-note { font-size: 13px; line-height: 1.6; color: var(--vp-c-text-2); padding: 0 4px; margin: -6px 0; }
-.suggest-more { margin-top: 16px; font-size: 14px; color: var(--vp-c-text-2); }
-.suggest-more a { color: var(--coral-ink); text-decoration: underline; text-underline-offset: 3px; }
+.weak-note { font-size: var(--fs-sm, 13px); line-height: 1.6; color: var(--vp-c-text-2); padding: 0 4px; margin: -6px 0; }
+.suggest-more { margin-top: 18px; font-size: var(--fs-sm, 13px); color: var(--vp-c-text-2); }
+.suggest-more a { color: var(--coral-ink); text-decoration: underline; text-decoration-color: rgba(255, 107, 74, 0.42); text-underline-offset: 3px; }
 /* 摘要里的小标题不带正文那套大间距和分割线，免得把摘要框吃掉一半 */
 .excerpt :deep(h2), .excerpt :deep(h3) { margin: 0 0 4px !important; padding: 0 !important; border: none !important; }
 .excerpt :deep(section) { margin: 0 !important; padding: 0 !important; border: none !important; background: none !important; }
-@media (min-width: 768px) {
-  /* 打字时结果条数在变，外框不跟着上下抽动 */
-  .results:has(.result) { min-height: min(52vh, 460px); }
+.excerpt :deep(p), .excerpt :deep(ul), .excerpt :deep(ol), .excerpt :deep(blockquote) { max-width: none !important; margin: 0 0 4px !important; }
+@media (min-width: 768px) and (min-height: 640px) {
+  /* 打字时结果条数在变，外框不跟着上下抽动；短横屏视口不强撑最小高度 */
+  .results:has(.result) { min-height: min(44vh, 380px); }
 }
 .no-results a { color: var(--coral-ink); text-decoration: underline; text-underline-offset: 3px; }
 
 .shell {
   position: relative;
-  padding: 12px;
+  padding: 14px;
   margin: 64px auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   background: var(--vp-local-search-bg);
-  width: min(100vw - 60px, 900px);
+  width: min(100vw - 60px, 760px);
   height: min-content;
-  max-height: min(100vh - 128px, 900px);
-  border-radius: 6px;
+  max-height: min(100vh - 128px, 860px);
+  border-radius: 14px;
+  border: 1px solid var(--vp-c-divider);
 }
 
 @media (max-width: 767px) {
@@ -766,15 +768,17 @@ function onMouseMove(e: MouseEvent) {
     height: 100vh;
     max-height: none;
     border-radius: 0;
+    border: none;
   }
 }
 
 .search-bar {
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 4px;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 10px;
+  background: var(--vp-c-bg-elv);
   display: flex;
   align-items: center;
-  padding: 0 12px;
+  padding: 2px 12px;
   cursor: text;
 }
 
@@ -809,8 +813,9 @@ function onMouseMove(e: MouseEvent) {
 }
 
 .search-input {
-  padding: 6px 12px;
-  font-size: inherit;
+  padding: 6px 10px;
+  font-size: var(--fs-base, 15px);
+  line-height: 1.5;
   width: 100%;
 }
 
@@ -851,18 +856,20 @@ function onMouseMove(e: MouseEvent) {
 }
 
 .search-keyboard-shortcuts {
-  font-size: 0.8rem;
-  opacity: 75%;
+  font-size: var(--fs-xs, 12px);
+  color: var(--vp-c-text-3);
+  opacity: 1;
   display: flex;
   flex-wrap: wrap;
   gap: 16px;
-  line-height: 14px;
+  line-height: 16px;
+  padding: 2px 4px 0;
 }
 
 .search-keyboard-shortcuts span {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
 
 @media (max-width: 767px) {
@@ -872,15 +879,17 @@ function onMouseMove(e: MouseEvent) {
 }
 
 .search-keyboard-shortcuts kbd {
-  background: rgba(128, 128, 128, 0.1);
-  border-radius: 4px;
-  padding: 3px 6px;
-  min-width: 24px;
+  font-family: var(--vp-font-family-mono);
+  font-size: var(--fs-2xs, 11px);
+  background: var(--vp-c-bg-alt);
+  border-radius: 5px;
+  padding: 2px 6px;
+  min-width: 22px;
   display: inline-block;
   text-align: center;
   vertical-align: middle;
-  border: 1px solid rgba(128, 128, 128, 0.15);
-  box-shadow: 0 2px 2px 0 rgba(0, 0, 0, 0.1);
+  border: 1px solid var(--vp-c-divider);
+  box-shadow: none;
 }
 
 .results {
@@ -896,15 +905,25 @@ function onMouseMove(e: MouseEvent) {
   display: flex;
   align-items: center;
   gap: 8px;
-  border-radius: 4px;
-  transition: none;
-  line-height: 1rem;
-  border: solid 2px var(--vp-local-search-result-border);
+  border-radius: 10px;
+  transition: border-color var(--dur-state) var(--ease-out), background-color var(--dur-state) var(--ease-out);
+  line-height: 1.45;
+  border: solid 1px var(--vp-local-search-result-border);
+  background: var(--vp-local-search-result-bg);
   outline: none;
+}
+.result:focus-visible {
+  outline: 2px solid var(--coral-ink);
+  outline-offset: -2px;
+}
+.suggest-pill:focus-visible,
+.search-actions button:focus-visible {
+  outline: 2px solid var(--coral-ink);
+  outline-offset: 2px;
 }
 
 .result > div {
-  margin: 12px;
+  margin: 10px 12px;
   width: 100%;
   overflow: hidden;
 }
@@ -919,9 +938,12 @@ function onMouseMove(e: MouseEvent) {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  row-gap: 2px;
   position: relative;
   z-index: 1001;
-  padding: 2px 0;
+  padding: 1px 0;
+  font-size: var(--fs-md, 14px);
+  line-height: 1.45;
 }
 
 .title {
@@ -931,27 +953,26 @@ function onMouseMove(e: MouseEvent) {
 }
 
 .title.main {
-  font-weight: 500;
+  font-weight: 600;
 }
 
 /* 「#」对读者没有意义，不出现 */
 .title-icon {
   display: none;
 }
-.titles { row-gap: 2px; }
-.result { transition: border-color var(--dur-state) var(--ease-out), background-color var(--dur-state) var(--ease-out); }
 .excerpt { transition: opacity var(--dur-state) var(--ease-out); }
 @media (max-width: 767px) {
   /* 手机上一屏要能看到四五条：摘要只留三行左右 */
-  .result .excerpt { max-height: 4.4em; }
+  .result .excerpt { max-height: 4.5em; }
 }
 
 .title svg {
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
 .result.selected {
   --vp-local-search-result-bg: var(--vp-local-search-result-selected-bg);
+  background: var(--vp-local-search-result-selected-bg);
   border-color: var(--vp-local-search-result-selected-border);
 }
 
@@ -960,21 +981,30 @@ function onMouseMove(e: MouseEvent) {
 }
 
 .excerpt {
-  opacity: 50%;
+  opacity: 1;
+  color: var(--vp-c-text-2);
   pointer-events: none;
-  max-height: 140px;
+  max-height: 132px;
   overflow: hidden;
   position: relative;
-  margin-top: 4px;
+  margin-top: 5px;
 }
 
 .result.selected .excerpt {
-  opacity: 1;
+  color: var(--vp-c-text-1);
 }
 
 .excerpt :deep(*) {
-  font-size: 0.8rem !important;
-  line-height: 130% !important;
+  font-size: var(--fs-sm, 13px) !important;
+  line-height: 1.55 !important;
+}
+.excerpt :deep(p),
+.excerpt :deep(li),
+.excerpt :deep(blockquote) {
+  color: inherit;
+}
+.excerpt :deep(a) {
+  color: var(--coral-ink);
 }
 
 .titles :deep(mark),
